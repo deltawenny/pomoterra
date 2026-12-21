@@ -31,10 +31,10 @@ fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
 
-/// Remove only successfully saved records; failed writes stay queued for retry.
+/// Commit completed sessions and the new checkpoint together; retry on failure.
 fn flush_completed(timer: Signal<TimerState>, library: Signal<Library>, profile_id: i64) {
-    let pending = timer.get().completed.clone();
-    if pending.is_empty() {
+    let state = timer.get();
+    if state.completed.is_empty() {
         return;
     }
     let data = library.get();
@@ -44,27 +44,17 @@ fn flush_completed(timer: Signal<TimerState>, library: Signal<Library>, profile_
     let Some(database) = data.database.as_ref() else {
         return;
     };
-    let mut saved = 0;
-    for focus in &pending {
-        match database.record(profile, focus) {
-            Ok(()) => saved += 1,
-            Err(error) => {
-                library.update(|data| data.error = error);
-                break;
-            }
-        }
+    if let Err(error) = database.record_and_checkpoint(profile, &state) {
+        library.update(|data| data.error = error);
+        return;
     }
-    if saved > 0 {
-        timer.update(|state| {
-            state.completed.drain(..saved);
-        });
-        match database.sessions() {
-            Ok(sessions) => library.update(|data| {
-                data.sessions = sessions;
-                data.error.clear();
-            }),
-            Err(error) => library.update(|data| data.error = error),
-        }
+    timer.update(|state| state.completed.clear());
+    match database.sessions() {
+        Ok(sessions) => library.update(|data| {
+            data.sessions = sessions;
+            data.error.clear();
+        }),
+        Err(error) => library.update(|data| data.error = error),
     }
 }
 
@@ -99,7 +89,7 @@ pub fn App() -> impl IntoElement {
     ))]
     desktop::install();
 
-    let loaded = Library::load();
+    let mut loaded = Library::load();
     let active_id = loaded
         .database
         .as_ref()
@@ -108,7 +98,9 @@ pub fn App() -> impl IntoElement {
         .or_else(|| loaded.profiles.first().map(|p| p.id))
         .unwrap_or(0);
     let mut initial_timer = TimerState::default();
-    if let Some(profile) = loaded.profiles.iter().find(|p| p.id == active_id) {
+    if let Some(saved) = loaded.paused_timers.remove(&active_id) {
+        initial_timer = saved;
+    } else if let Some(profile) = loaded.profiles.iter().find(|p| p.id == active_id) {
         initial_timer.configure(|rules| *rules = profile.rules.clone());
     }
     let library = signal(loaded);
@@ -143,6 +135,29 @@ pub fn App() -> impl IntoElement {
                     data.edit(active.get(), |profile| profile.rules = rules);
                 }
             });
+        }
+    });
+    // Checkpoint whenever displayed seconds or other progress changes. Ignore
+    // running/deadline (not serialized), avoiding writes on every 200 ms tick.
+    let saved_progress = signal(None::<(i64, String)>);
+    effect(move || {
+        let state = timer.get();
+        let id = active.get();
+        // A completion and its checkpoint belong to the same transaction.
+        if !state.completed.is_empty() {
+            return;
+        }
+        let Ok(json) = serde_json::to_string(&state) else {
+            return;
+        };
+        if saved_progress.get_untracked().as_ref() == Some(&(id, json.clone())) {
+            return;
+        }
+        if let Some(database) = library.get_untracked().database.as_ref() {
+            match database.save_timer(id, &state) {
+                Ok(()) => saved_progress.set(Some((id, json))),
+                Err(error) => library.update(|data| data.error = error),
+            }
         }
     });
     let announcements = signal(true);

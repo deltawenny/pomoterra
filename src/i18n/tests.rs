@@ -11,6 +11,7 @@ fn translations_follow_live_preference_changes() {
             database: None,
             profiles: Vec::new(),
             sessions: Vec::new(),
+            paused_timers: Default::default(),
             settings: Default::default(),
             error: String::new(),
         });

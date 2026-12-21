@@ -33,6 +33,21 @@ pub(crate) fn choose(
     active: Signal<i64>,
     id: i64,
 ) {
+    if id == active.get()
+        || !library
+            .get()
+            .profiles
+            .iter()
+            .any(|profile| profile.id == id)
+    {
+        return;
+    }
+    // Capture elapsed time before saving history, including a just-finished focus.
+    timer.update(|state| {
+        if state.running {
+            state.toggle(std::time::Instant::now());
+        }
+    });
     crate::flush_completed(timer, library, active.get());
     if !timer.get().completed.is_empty() {
         return;
@@ -45,17 +60,28 @@ pub(crate) fn choose(
         .database
         .as_ref()
         .ok_or_else(|| crate::i18n::t("storage_unavailable"))
-        .and_then(|db| db.select(id));
+        .and_then(|db| {
+            db.save_timer(active.get(), &timer.get())?;
+            db.select(id)
+        });
     if let Err(error) = result {
         library.update(|data| data.error = error);
         return;
     }
     // Persist old rules before changing the active profile, including rapid edits.
     library.update(|data| data.edit(active.get(), |p| p.rules = timer.get().rules.clone()));
-    active.set(id);
-    timer.update(|state| {
-        state.configure(|rules| *rules = profile.rules.clone());
-        state.note.clear();
+    let mut restored = TimerState::default();
+    library.update(|data| {
+        data.paused_timers.insert(active.get(), timer.get());
+        if let Some(saved) = data.paused_timers.remove(&id) {
+            restored = saved;
+        } else {
+            restored.configure(|rules| *rules = profile.rules.clone());
+        }
+    });
+    batch(move || {
+        active.set(id);
+        timer.set(restored);
     });
 }
 
@@ -261,7 +287,7 @@ pub(crate) fn profile_settings(
                     choose(timer, library, active, next);
                     if active.get() != next { return; }
                     match data.database.as_ref().unwrap().archive(id) {
-                        Ok(()) => library.update(|data| { data.profiles.retain(|p| p.id != id); data.error.clear(); }),
+                        Ok(()) => library.update(|data| { data.profiles.retain(|p| p.id != id); data.paused_timers.remove(&id); data.error.clear(); }),
                         Err(error) => library.update(|data| data.error = error),
                     }
                     deleting.set(false);

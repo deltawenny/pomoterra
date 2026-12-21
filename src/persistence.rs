@@ -1,5 +1,5 @@
 //! Toasty-backed SQLite storage for profiles and completed-focus records.
-//! Toasty owns the schema; unreleased legacy layouts are not migrated.
+//! Versioned SQLite migrations preserve compatible existing databases.
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -7,10 +7,11 @@ use std::{
     rc::Rc,
 };
 
+mod migrations;
 mod models;
 use models::{Setting, StoredProfile, StoredSession};
 
-use crate::store::{CompletedFocus, TimerRules};
+use crate::store::{CompletedFocus, TimerRules, TimerState};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -109,21 +110,21 @@ impl Database {
                     .models(toasty::models!(StoredProfile, StoredSession, Setting))
                     .max_pool_size(1)
                     .build(driver)
-                    .await?;
-                let mut connection = db.connection().await?;
-                for pragma in ["PRAGMA foreign_keys = ON", "PRAGMA busy_timeout = 3000", "PRAGMA journal_mode = WAL"] {
-                    toasty::sql::query(pragma).exec(&mut connection).await?;
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let mut connection = db.connection().await.map_err(|e| e.to_string())?;
+                for pragma in [
+                    "PRAGMA foreign_keys = ON",
+                    "PRAGMA busy_timeout = 3000",
+                    "PRAGMA journal_mode = WAL",
+                ] {
+                    toasty::sql::query(pragma)
+                        .exec(&mut connection)
+                        .await
+                        .map_err(|e| e.to_string())?;
                 }
-                // push_schema creates a fresh schema, not an incremental migration.
-                // Leave existing databases untouched; unsupported development
-                // layouts surface as storage errors instead of being destroyed.
-                let tables = toasty::sql::query(
-                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-                ).exec(&mut connection).await?;
-                if tables.is_empty() {
-                    connection.push_schema().await?;
-                }
-                Ok::<_, toasty::Error>((db, connection))
+                migrations::migrate(&mut connection).await?;
+                Ok::<_, String>((db, connection))
             })
             .map_err(|e| e.to_string())?;
         let database = Self {
@@ -308,28 +309,114 @@ impl Database {
         })
     }
 
-    pub fn record(&self, profile: &Profile, focus: &CompletedFocus) -> Result<()> {
+    /// Store progress in the existing key/value table without changing the schema.
+    pub fn save_timer(&self, id: i64, timer: &TimerState) -> Result<()> {
+        let value = serde_json::to_string(timer).map_err(|error| error.to_string())?;
+        self.run(async |db| Self::write_timer(db, id, value).await)
+    }
+
+    async fn write_timer(
+        db: &mut dyn toasty::Executor,
+        id: i64,
+        value: String,
+    ) -> toasty::Result<()> {
+        let key = format!("timer_progress_{id}");
+        if Setting::filter_by_key(key.as_str())
+            .first()
+            .exec(db)
+            .await?
+            .is_some()
+        {
+            Setting::filter_by_key(key.as_str())
+                .update()
+                .value(value)
+                .exec(db)
+                .await?;
+        } else {
+            Setting::create().key(key).value(value).exec(db).await?;
+        }
+        Ok(())
+    }
+
+    fn timers(&self) -> Result<(HashMap<i64, TimerState>, Vec<String>)> {
+        let settings = self.run(async |db| Setting::all().exec(db).await)?;
+        let mut timers = HashMap::new();
+        let mut warnings = Vec::new();
+        for setting in settings {
+            let Some(id) = setting
+                .key
+                .strip_prefix("timer_progress_")
+                .and_then(|id| id.parse::<i64>().ok())
+            else {
+                continue;
+            };
+            match serde_json::from_str::<TimerState>(&setting.value) {
+                Ok(timer) if timer.valid_checkpoint() => {
+                    timers.insert(id, timer);
+                }
+                Ok(_) => warnings.push(format!(
+                    "Could not restore timer for profile {id}: invalid progress."
+                )),
+                Err(error) => {
+                    warnings.push(format!("Could not restore timer for profile {id}: {error}"))
+                }
+            }
+        }
+        Ok((timers, warnings))
+    }
+
+    pub fn record_and_checkpoint(&self, profile: &Profile, timer: &TimerState) -> Result<()> {
+        let value = serde_json::to_string(timer).map_err(|error| error.to_string())?;
+        let sessions = timer
+            .completed
+            .iter()
+            .map(|focus| Ok((focus, Self::session_seconds(focus)?)))
+            .collect::<Result<Vec<_>>>()?;
+        self.run(async |db| {
+            let mut transaction = db.transaction().await?;
+            for (focus, seconds) in sessions {
+                Self::insert_session(&mut transaction, profile, focus, seconds).await?;
+            }
+            Self::write_timer(&mut transaction, profile.id, value).await?;
+            transaction.commit().await
+        })
+    }
+
+    fn session_seconds(focus: &CompletedFocus) -> Result<i64> {
         let seconds = i64::try_from(focus.seconds).map_err(|e| e.to_string())?;
         if seconds == 0 {
             return Err("A completed session must have a positive duration.".into());
         }
-        self.run(async |db| {
-            StoredProfile::filter_by_id(profile.id)
-                .one()
-                .exec(db)
-                .await?;
-            StoredSession::create()
-                .profile_id(profile.id)
-                .started_at(focus.started_at)
-                .finished_at(focus.finished_at)
-                .seconds(seconds)
-                .note(focus.note.as_str())
-                .rate(if profile.payable { profile.rate } else { 0 })
-                .currency(profile.currency.as_str())
-                .exec(db)
-                .await?;
-            Ok(())
-        })
+        Ok(seconds)
+    }
+
+    async fn insert_session(
+        db: &mut dyn toasty::Executor,
+        profile: &Profile,
+        focus: &CompletedFocus,
+        seconds: i64,
+    ) -> toasty::Result<()> {
+        StoredProfile::filter_by_id(profile.id)
+            .one()
+            .exec(db)
+            .await?;
+        StoredSession::create()
+            .profile_id(profile.id)
+            .started_at(focus.started_at)
+            .finished_at(focus.finished_at)
+            .seconds(seconds)
+            .note(focus.note.as_str())
+            .rate(if profile.payable { profile.rate } else { 0 })
+            .currency(profile.currency.as_str())
+            .exec(db)
+            .await?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn record(&self, profile: &Profile, focus: &CompletedFocus) -> Result<()> {
+        let seconds = Self::session_seconds(focus)?;
+        self.run(async |db| Self::insert_session(db, profile, focus, seconds).await)
     }
 
     pub fn sessions(&self) -> Result<Vec<Session>> {
@@ -383,6 +470,8 @@ pub struct Library {
     pub database: Option<Rc<Database>>,
     pub profiles: Vec<Profile>,
     pub sessions: Vec<Session>,
+    /// Persisted paused profile progress; never written as completed history.
+    pub paused_timers: HashMap<i64, TimerState>,
     pub settings: AppSettings,
     pub error: String,
 }
@@ -391,6 +480,7 @@ impl PartialEq for Library {
     fn eq(&self, other: &Self) -> bool {
         self.profiles == other.profiles
             && self.sessions == other.sessions
+            && self.paused_timers == other.paused_timers
             && self.settings == other.settings
             && self.error == other.error
     }
@@ -398,25 +488,32 @@ impl PartialEq for Library {
 
 impl Library {
     pub fn load() -> Self {
-        match Database::open().and_then(|database| {
+        Self::load_database(Database::open())
+    }
+
+    fn load_database(database: Result<Database>) -> Self {
+        match database.and_then(|database| {
             Ok((
                 database.profiles()?,
                 database.sessions()?,
                 database.settings()?,
+                database.timers()?,
                 Rc::new(database),
             ))
         }) {
-            Ok((profiles, sessions, settings, database)) => Self {
+            Ok((profiles, sessions, settings, (database_timers, warnings), database)) => Self {
                 database: Some(database),
                 profiles,
                 sessions,
+                paused_timers: database_timers,
                 settings,
-                error: String::new(),
+                error: warnings.join(" "),
             },
             Err(error) => Self {
                 database: None,
                 profiles: vec![],
                 sessions: vec![],
+                paused_timers: HashMap::new(),
                 settings: AppSettings::default(),
                 error: format!("Storage unavailable: {error}"),
             },
@@ -484,6 +581,253 @@ mod tests {
     use super::*;
 
     #[test]
+    fn profile_switches_preserve_paused_progress_notes_rules_and_history() {
+        use crate::store::{Phase, TimerState};
+        use nsh_core::prelude::*;
+        use std::time::{Duration, Instant};
+
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = nsh_core::element::create_root(|| {
+            let db = Rc::new(Database::open_path(Path::new(":memory:")).unwrap());
+            let first = db.profiles().unwrap().remove(0);
+            let mut second = db.create_profile("Other").unwrap();
+            second.rules.focus_minutes = 45;
+            db.save_profile(&second).unwrap();
+            let library = signal(Library {
+                profiles: db.profiles().unwrap(),
+                sessions: vec![],
+                paused_timers: HashMap::new(),
+                settings: AppSettings::default(),
+                database: Some(db.clone()),
+                error: String::new(),
+            });
+            let active = signal(first.id);
+            let timer = signal(TimerState::default());
+            timer.update(|state| {
+                state.configure(|rules| rules.focus_minutes = 30);
+                state.note = "First task".into();
+                state.toggle(Instant::now() - Duration::from_secs(61));
+            });
+            crate::components::choose_profile(timer, library, active, first.id);
+            assert!(
+                timer.get().running,
+                "Selecting the active profile is a no-op"
+            );
+            crate::components::choose_profile(timer, library, active, second.id);
+            assert_eq!(active.get(), second.id);
+            assert_eq!(timer.get().remaining, 45 * 60);
+            assert!(!timer.get().running);
+            assert!(timer.get().note.is_empty());
+            let first_saved = library.get().paused_timers[&first.id].clone();
+            assert!(!first_saved.running);
+            assert_eq!(first_saved.remaining, 30 * 60 - 61);
+            assert_eq!(db.profiles().unwrap()[0].rules.focus_minutes, 30);
+
+            timer.update(|state| {
+                state.skip();
+                state.note = "Second task".into();
+                state.toggle(Instant::now() - Duration::from_secs(20));
+            });
+            crate::components::choose_profile(timer, library, active, first.id);
+            assert_eq!(timer.get(), first_saved);
+            let second_saved = library.get().paused_timers[&second.id].clone();
+            assert_eq!(second_saved.phase, Phase::Break);
+            assert_eq!(second_saved.remaining, 5 * 60 - 20);
+            assert_eq!(second_saved.note, "Second task");
+            timer.update(|state| {
+                let now = Instant::now();
+                assert!(!state.tick(now + Duration::from_secs(3600)));
+                assert_eq!(state.remaining, first_saved.remaining);
+                state.toggle(now);
+                state.tick(now + Duration::from_secs(10));
+                assert_eq!(state.remaining, first_saved.remaining - 10);
+                state.toggle(now + Duration::from_secs(10));
+            });
+            crate::components::choose_profile(timer, library, active, second.id);
+            assert_eq!(timer.get(), second_saved);
+            crate::components::choose_profile(timer, library, active, first.id);
+            assert_eq!(timer.get().remaining, first_saved.remaining - 10);
+            assert_eq!(timer.get().note, "First task");
+            // A focus that expires just before switching belongs to the old profile.
+            timer.update(|state| {
+                let elapsed = state.remaining;
+                state.toggle(Instant::now() - Duration::from_secs(elapsed));
+            });
+            crate::components::choose_profile(timer, library, active, second.id);
+            let sessions = db.sessions().unwrap();
+            assert_eq!(sessions.len(), 1);
+            assert_eq!(sessions[0].profile_id, first.id);
+            assert_eq!(sessions[0].note, "First task");
+            assert_eq!(sessions[0].seconds, 30 * 60);
+            crate::components::choose_profile(timer, library, active, first.id);
+            assert_eq!(timer.get().phase, Phase::Break);
+            assert!(!timer.get().running);
+            assert!(timer.get().completed.is_empty());
+        });
+        owner.dispose();
+    }
+
+    #[test]
+    fn timer_progress_survives_database_reopen_and_restores_paused() {
+        use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+        let path = std::env::temp_dir().join(format!(
+            "pomoterra-progress-{}-{}.sqlite3",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let first_id;
+        let second_id;
+        let mut first = TimerState::default();
+        let mut second = TimerState::default();
+        let now = Instant::now();
+        first.configure(|rules| {
+            rules.focus_minutes = 45;
+            rules.special_breaks[0] = crate::store::SpecialBreak {
+                time: "09:30".into(),
+                minutes: "10".into(),
+            };
+        });
+        first.note = "Continue after reopening".into();
+        first.toggle(now);
+        first.check_special_break(1, 570, now + Duration::from_secs(62));
+        first.tick(now + Duration::from_secs(82));
+        second.skip();
+        second.skip();
+        second.note = "Another profile".into();
+        second.toggle(now);
+        second.toggle(now + Duration::from_secs(33));
+        {
+            let db = Database::open_path(&path).unwrap();
+            assert!(db.timers().unwrap().0.is_empty());
+            first_id = db.profiles().unwrap()[0].id;
+            second_id = db.create_profile("Second").unwrap().id;
+            db.save_timer(first_id, &first).unwrap();
+            db.save_timer(second_id, &second).unwrap();
+            second.note = "Updated note".into();
+            db.save_timer(second_id, &second).unwrap();
+            db.select(first_id).unwrap();
+        }
+        {
+            let db = Database::open_path(&path).unwrap();
+            assert_eq!(db.selected(), Some(first_id));
+            let (mut timers, warnings) = db.timers().unwrap();
+            assert!(warnings.is_empty());
+            assert_eq!(timers.len(), 2);
+            let mut restored = timers.remove(&first_id).unwrap();
+            assert!(!restored.running);
+            assert_eq!(restored.phase, crate::store::Phase::Break);
+            assert_eq!(restored.remaining, 580);
+            assert_eq!(restored.duration(), 600);
+            assert_eq!(restored.note, first.note);
+            assert_eq!(restored.rules, first.rules);
+            assert!(!restored.tick(now + Duration::from_secs(10000)));
+            assert_eq!(restored.remaining, 580);
+            restored.skip();
+            assert_eq!(restored.phase, crate::store::Phase::Focus);
+            assert_eq!(restored.remaining, 45 * 60 - 62);
+            restored.toggle(now);
+            restored.tick(now + Duration::from_secs(45 * 60 - 62));
+            assert_eq!(restored.completed.len(), 1);
+            assert_eq!(restored.completed[0].note, first.note);
+            assert_eq!(timers[&second_id], second);
+            assert!(db.sessions().unwrap().is_empty());
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn failed_completion_checkpoint_rolls_back_history_and_can_be_retried() {
+        use crate::store::Phase;
+        use std::time::{Duration, Instant};
+
+        let db = Database::open_path(Path::new(":memory:")).unwrap();
+        let profile = db.profiles().unwrap().remove(0);
+        let mut timer = TimerState::default();
+        let now = Instant::now();
+        timer.toggle(now);
+        timer.tick(now + Duration::from_secs(60));
+        db.save_timer(profile.id, &timer).unwrap();
+        let before = db.timers().unwrap().0.remove(&profile.id).unwrap();
+        assert_eq!(before.phase, Phase::Focus);
+        timer.tick(now + Duration::from_secs(timer.duration()));
+        assert_eq!(timer.completed.len(), 1);
+
+        db.run(async |db| {
+            toasty::sql::statement(
+                "CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON settings
+                 BEGIN SELECT RAISE(ABORT, 'test checkpoint failure'); END",
+            )
+            .exec(db)
+            .await
+        })
+        .unwrap();
+        let error = db.record_and_checkpoint(&profile, &timer).unwrap_err();
+        assert!(error.contains("test checkpoint failure"), "{error}");
+        assert!(db.sessions().unwrap().is_empty());
+        assert_eq!(db.timers().unwrap().0[&profile.id], before);
+
+        db.run(async |db| {
+            toasty::sql::statement("DROP TRIGGER reject_checkpoint")
+                .exec(db)
+                .await
+        })
+        .unwrap();
+        db.record_and_checkpoint(&profile, &timer).unwrap();
+        assert_eq!(db.sessions().unwrap().len(), 1);
+        let restored = db.timers().unwrap().0.remove(&profile.id).unwrap();
+        assert_eq!(restored.phase, Phase::Break);
+        assert!(!restored.running);
+        assert!(restored.completed.is_empty());
+    }
+
+    #[test]
+    fn bad_checkpoints_do_not_hide_profiles_history_settings_or_other_timers() {
+        let db = Database::open_path(Path::new(":memory:")).unwrap();
+        let good = db.profiles().unwrap().remove(0);
+        let malformed = db.create_profile("Malformed checkpoint").unwrap();
+        let invalid = db.create_profile("Invalid timer rules").unwrap();
+        let mut timer = TimerState::default();
+        timer.note = "Still here".into();
+        db.save_timer(good.id, &timer).unwrap();
+        db.run(async |db| Database::write_timer(db, malformed.id, "{".into()).await)
+            .unwrap();
+        let mut invalid_timer = TimerState::default();
+        invalid_timer.rules.rounds = 0;
+        db.save_timer(invalid.id, &invalid_timer).unwrap();
+        db.record(
+            &good,
+            &CompletedFocus {
+                started_at: 1,
+                finished_at: 61,
+                seconds: 60,
+                note: String::new(),
+            },
+        )
+        .unwrap();
+        let mut settings = db.settings().unwrap();
+        settings.quick_profiles = vec![good.id];
+        db.save_settings(&settings).unwrap();
+
+        let library = Library::load_database(Ok(db));
+        assert!(library.database.is_some());
+        assert_eq!(library.profiles.len(), 3);
+        assert_eq!(library.sessions.len(), 1);
+        assert_eq!(library.settings, settings);
+        assert_eq!(library.paused_timers, HashMap::from([(good.id, timer)]));
+        for profile in [malformed, invalid] {
+            assert!(library.error.contains(&format!(
+                "Could not restore timer for profile {}:",
+                profile.id
+            )));
+        }
+    }
+
+    #[test]
     fn missing_settings_fields_use_defaults() {
         let settings: AppSettings =
             serde_json::from_str(r#"{"continue_after_focus":true}"#).unwrap();
@@ -503,6 +847,7 @@ mod tests {
         let mut library = Library {
             profiles: vec![profile.clone()],
             sessions: vec![],
+            paused_timers: HashMap::new(),
             settings: AppSettings::default(),
             database: Some(db.clone()),
             error: String::new(),
@@ -619,6 +964,7 @@ mod tests {
         let mut library = Library {
             profiles: db.profiles().unwrap(),
             sessions: db.sessions().unwrap(),
+            paused_timers: HashMap::new(),
             settings: AppSettings::default(),
             database: Some(db.clone()),
             error: String::new(),

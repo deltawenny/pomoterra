@@ -42,25 +42,30 @@ impl Default for TimerRules {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Phase {
     Focus,
     Break,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct TimerState {
     pub phase: Phase,
     pub session: u32,
     pub remaining: u64,
+    // Restored timers are always paused; monotonic deadlines cannot survive restart.
+    #[serde(skip)]
     pub running: bool,
     pub rules: TimerRules,
     pub note: String,
+    #[serde(skip)]
     pub completed: Vec<CompletedFocus>,
     started_at: Option<i64>,
     special_duration: Option<u64>,
     interrupted_focus: Option<u64>,
     last_special: [Option<(i32, u32)>; 4],
+    #[serde(skip)]
     deadline: Option<Instant>,
 }
 
@@ -101,6 +106,24 @@ impl TimerState {
             Phase::Break if self.session == self.rules.rounds => self.rules.long_break_minutes,
             Phase::Break => self.rules.short_break_minutes,
         }) * 60
+    }
+
+    pub(crate) fn valid_checkpoint(&self) -> bool {
+        (1..=120).contains(&self.rules.focus_minutes)
+            && (1..=60).contains(&self.rules.short_break_minutes)
+            && (1..=60).contains(&self.rules.long_break_minutes)
+            && (1..=10).contains(&self.rules.rounds)
+            && (1..=self.rules.rounds).contains(&self.session)
+            && self.remaining <= self.duration()
+            && match (self.special_duration, self.interrupted_focus) {
+                (None, None) => true,
+                (Some(duration), Some(interrupted)) => {
+                    self.phase == Phase::Break
+                        && (60..=180 * 60).contains(&duration)
+                        && (1..=u64::from(self.rules.focus_minutes) * 60).contains(&interrupted)
+                }
+                _ => false,
+            }
     }
 
     /// Rule edits start a fresh cycle, keeping duration and progress consistent.

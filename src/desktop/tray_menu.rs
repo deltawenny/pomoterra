@@ -135,6 +135,7 @@ mod tests {
             database: None,
             profiles: Vec::new(),
             sessions: Vec::new(),
+            paused_timers: Default::default(),
             settings: Default::default(),
             error: String::new(),
         }

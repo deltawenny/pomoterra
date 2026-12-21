@@ -102,14 +102,20 @@ reported separately, without conversion.
 History records each naturally completed focus period once, including its profile,
 start and finish times, focused duration, note, color, and billing rate. Pauses and
 scheduled breaks do not add billable time. Reset and Skip discard the current
-unfinished period. Changing timer rules or switching profiles resets the current
-cycle. A scheduled break preserves the interrupted focus period until it finishes.
+unfinished period. Changing timer rules resets the current cycle. Switching profiles
+pauses and preserves progress; saved timers also restore paused after restarting.
+Completed focus sessions and the next timer checkpoint are saved in one transaction.
+An invalid checkpoint is skipped and reported without hiding other saved data.
+A scheduled break preserves the interrupted focus period until it finishes.
 Sessions reference profiles by ID. Renaming a profile or changing its color updates
 all its history immediately, including charts and filters. Deleted profiles are
 archived so their history remains available. Billing rates and currencies remain
 snapshots of each completed session, so pricing changes do not alter past earnings.
-Toasty creates the database schema on first startup. Legacy development schemas
-are not migrated; use a fresh database when changing an incompatible model.
+Versioned migrations create the database schema on first startup and upgrade it
+transactionally. Compatible unversioned databases from previous releases are
+validated and adopted without rewriting profiles, history, settings, or timer progress.
+Unknown incompatible layouts and databases from newer schema versions are rejected
+without resetting their data.
 
 The yearly contribution calendar shows daily session counts, using profile colors
 and stronger shades for busier days. Scroll horizontally to explore the year.
@@ -129,10 +135,14 @@ sessions, and restarting the app returns to real history.
 Database reads and writes use Toasty 0.11 with its SQLite driver. Typed table
 mappings live in [`src/persistence/models.rs`](../src/persistence/models.rs), and
 [`src/persistence.rs`](../src/persistence.rs) keeps the UI-facing storage API
-synchronous using a dedicated Tokio runtime. Toasty owns schema creation and all
-database access; there is no direct SQLite connection or legacy migration layer.
-Existing incompatible development databases must be removed manually or replaced
-by choosing a new database location.
+synchronous using a dedicated Tokio runtime. All database access uses Toasty;
+ordered schema migrations live in [the migration module](../src/persistence/migrations.rs).
+A dedicated Pomoterra migration ledger tracks completed migrations, independently
+of legacy SQLite user-version markers (including version 2). Schema changes and version
+updates run in a single transaction and roll back together on failure.
+To evolve the schema, append a migration rather than modifying a released one,
+update the schema validation and typed models, and add an upgrade regression test.
+Version 1 matches the existing release schema; no destructive conversion is performed.
 Building requires Rust 1.95 or newer (Toasty's minimum supported version).
 
 SQLite is bundled with the app. The database is stored in the operating system's
