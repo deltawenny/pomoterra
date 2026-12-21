@@ -42,7 +42,7 @@ test("history filters show an empty state without completed sessions", async () 
   const app = await open(".");
   await app.press("Skip session");
   await app.press("History");
-  expect(app.texts()).toContain("Focus history");
+  expect(app.texts()).toContain("FOCUS HISTORY");
   expect(app.texts()).toContain("0 focus sessions in the last year");
   expect(app.texts()).toContain("0 sessions · 0h 0m");
   await app.press("History: Month");
