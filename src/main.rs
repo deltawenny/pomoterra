@@ -1,17 +1,11 @@
 //! Runs the Rust root in a GPUI host (`gpui`) or the native backend (default).
 
-#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
-
-#[cfg(feature = "gpui")]
+#[cfg(all(target_os = "linux", feature = "gpui"))]
 use nsh_platform_gpui as platform;
-#[cfg(all(not(feature = "gpui"), target_os = "linux"))]
+#[cfg(all(target_os = "linux", not(feature = "gpui")))]
 use nsh_platform_linux as platform;
-#[cfg(all(not(feature = "gpui"), target_os = "macos"))]
-use nsh_platform_macos as platform;
-#[cfg(all(not(feature = "gpui"), target_os = "windows"))]
-use nsh_platform_windows as platform;
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "linux")]
 fn main() -> impl std::process::Termination {
     env_logger::init();
     #[cfg(feature = "gpui")]
@@ -22,7 +16,6 @@ fn main() -> impl std::process::Termination {
         ),
         platform::AppOptions {
             title: "Pomoterra".to_owned(),
-            #[cfg(any(feature = "gpui", target_os = "linux", target_os = "windows"))]
             app_id: "com.deltawenny.pomoterra".to_owned(),
             size: nsh_app_pomoterra::MIN_WINDOW_SIZE,
             ..Default::default()
@@ -30,7 +23,5 @@ fn main() -> impl std::process::Termination {
     )
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-compile_error!(
-    "Run this binary on macOS, Windows or Linux; use the TSX entry with nsh run for iOS and Android."
-);
+#[cfg(not(target_os = "linux"))]
+compile_error!("The Pomoterra desktop launcher is supported only on Linux.");

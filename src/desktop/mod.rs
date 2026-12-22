@@ -1,4 +1,4 @@
-//! Native desktop integration; mobile and web do not compile this module.
+//! Integration for the native Linux desktop backend.
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
@@ -40,12 +40,8 @@ pub(crate) fn notify_completion(phase: crate::store::Phase, language: crate::i18
 pub(crate) fn take_show_request() -> bool {
     SHOW_REQUESTED.swap(false, Ordering::AcqRel)
 }
-#[cfg(target_os = "linux")]
+
 mod linux;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(any(target_os = "windows", target_os = "macos"))]
-mod native_tray;
 mod tray_image;
 mod tray_menu;
 
@@ -56,8 +52,6 @@ pub(crate) fn take_playback_request() -> Option<bool> {
 pub(crate) fn take_profile_request() -> Option<i64> {
     tray_menu::take_profile_request()
 }
-#[cfg(target_os = "windows")]
-mod windows;
 
 pub(crate) fn update_timer(
     timer: &crate::store::TimerState,
@@ -68,9 +62,4 @@ pub(crate) fn update_timer(
     tray_menu::publish(timer, library, active);
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) use linux::install;
-#[cfg(target_os = "macos")]
-pub(crate) use macos::install;
-#[cfg(target_os = "windows")]
-pub(crate) use windows::install;

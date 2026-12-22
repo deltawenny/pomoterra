@@ -23,15 +23,4 @@ fn main() {
             .expect("glib-compile-resources is required for the native Linux application icon");
         assert!(status.success(), "compile Pomoterra icon resources");
     }
-    println!("cargo:rerun-if-changed=assets/icons/pomoterra.rc");
-    println!("cargo:rerun-if-changed=assets/icons/pomoterra.ico");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        let icons = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("assets/icons");
-        embed_resource::compile(
-            "assets/icons/pomoterra.rc",
-            embed_resource::ParamsIncludeDirs([icons]),
-        )
-        .manifest_required()
-        .expect("embed Pomoterra application icon");
-    }
 }

@@ -27,14 +27,13 @@ current app run. Completed focus sessions save their notes to SQLite.
 
 ## Background operation and tray
 
-The default native-backend build has the tray integration described below.
-**GPUI release builds currently do not install these native-backend hooks:** closing
+The default GTK 4 build, used for releases, has the tray integration described below.
+**Optional GPUI builds do not install these native-backend hooks:** closing
 the GPUI window exits the app, and native minimum-window-size enforcement is not
 installed. Keep the GPUI window open for timers and scheduled breaks to continue.
 
-On Linux, Windows, and macOS, closing the native-backend window hides it to the system tray
-(macOS menu bar) instead of
-stopping the app. An active timer and scheduled breaks continue working while
+With Close to Tray enabled and a tray host available, closing the native-backend
+window hides it to the system tray instead of stopping the app. An active timer and scheduled breaks continue working while
 hidden; restoring the window preserves the current timer, settings, and note.
 The next session still waits for Start, just as it does with the window visible.
 
@@ -51,10 +50,8 @@ The menu also includes a **Play / Stop** action: Play starts or resumes the
 current countdown, while Stop pauses it without resetting the remaining time.
 The label follows the timer state, including changes made in the app window.
 **Restore the app** and **Quit** actions remain available.
-On Linux, clicking the icon also restores the window. On Windows and
-macOS, clicking opens its menu. **Quit** exits completely; Linux also supports
-Ctrl+Q and macOS retains its normal Cmd+Q application shortcut. On Linux,
-Ctrl+W hides the window; Windows Alt+F4 and macOS's close button do the same.
+Clicking the icon restores the window. **Quit** or Ctrl+Q exits completely;
+Ctrl+W hides the window when Close to Tray is available and enabled.
 This integration is installed by the Rust root in both the direct desktop
 launcher and NSH-generated desktop runners. Restoring keeps the same engine
 and timer state rather than mounting a new app.
@@ -63,18 +60,13 @@ On Linux, a StatusNotifier-compatible desktop tray and a session D-Bus connectio
 required (for example, KDE Plasma or GNOME with an AppIndicator extension).
 If tray registration fails, closing the window exits normally. If the tray host
 disappears while the app is running, the window is restored so it stays reachable.
-No AppIndicator/GTK 3 system library is required. Windows uses a native
-notification-area icon; macOS uses a native status item. Platform-specific
-objects stay on their operating system's UI thread. If native tray creation
-fails, normal close-to-exit behavior is retained.
+No AppIndicator/GTK 3 system library is required. GTK objects stay on the UI thread.
 
 Mobile and web retain their existing UI and lifecycle without desktop tray
 dependencies. A desktop tray does not provide mobile background execution or
 keep a closed browser tab running.
 
-Desktop CI checks compilation and unit tests on Linux, Windows, and macOS.
-Native interaction on Windows/macOS still needs validation on those systems;
-Linux cross-compilation alone cannot verify their desktop behavior.
+Desktop CI checks compilation and unit tests for the native Linux backend.
 
 ## Config
 
@@ -149,8 +141,6 @@ SQLite is bundled with the app. The database is stored in the operating system's
 local application data directory under `pomoterra/pomoterra.sqlite3`:
 
 - Linux: `$XDG_DATA_HOME/pomoterra/pomoterra.sqlite3`, normally `~/.local/share/pomoterra/pomoterra.sqlite3`.
-- Windows: `%LOCALAPPDATA%\\pomoterra\\pomoterra.sqlite3`.
-- macOS: `~/Library/Application Support/pomoterra/pomoterra.sqlite3`.
 
 Set `POMOTERRA_DB_PATH` to use another location, or `:memory:` for an isolated test
 run. Storage failures appear in the app; failed session writes remain queued in
@@ -162,22 +152,26 @@ filesystem; browser persistence is not supported by this backend.
 Timer-state tests live in `src/store.rs`; `App.test.tsx` tests the UI controls.
 
 ```sh
-nsh run                      # this machine's backend; --target ios, android, web, macos, linux or windows
+nsh run --target linux
 nsh check                    # cargo check of the crate, then type checks App.test.tsx
 nsh test                     # cargo test, then App.test.tsx: the root tested from TypeScript, headless; --target to run it on a platform
 nsh test nsh.json --trace    # headless: what the root mounts, and the time of each commit
-nsh package --target web     # or ios, android, macos, linux, windows
+nsh package --target linux
 ```
 
-`nsh run` and `nsh package` mount the root on every platform, the browser included, without QuickJS: the app is Rust
-and native code from start to end (in the browser, with NSH's page script). Rust edits rebuild and restart the app.
+`nsh run` and `nsh package` use NSH-generated runners to mount the Rust root
+without QuickJS. Rust edits rebuild and restart the app.
 
 ```sh
 cargo run
 ```
 
-This starts the root directly on the machine's native desktop backend: GTK 4 on Linux, AppKit on macOS, Win32 on
-Windows. Install the backend's development libraries before building.
+This starts the root directly on Linux's GTK 4 backend. On Ubuntu 24.04,
+install its development dependencies before building:
+
+```sh
+sudo apt-get install libgtk-4-dev libpango1.0-dev libegl1-mesa-dev libasound2-dev
+```
 
 The `nsh` commands build the app's runners from the NSH crates `Cargo.toml` depends on: crates.io's at the version of
 the `nsh` you run (keep the `nsh-*` dependencies at that version when you upgrade `nsh`), or an NSH checkout's by path.
@@ -185,16 +179,14 @@ the `nsh` you run (keep the `nsh-*` dependencies at that version when you upgrad
 ## Desktop releases
 
 Push a version tag to run [Desktop release](../.github/workflows/release.yml).
-It tests and builds a **GPUI host** on each operating system, creates packages,
-and publishes a GitHub Release with generated notes only after **all five targets
-succeed**. No personal access token or release secret is required: publishing uses
+It tests and builds the **native GTK 4 launcher** on Linux, creates packages,
+and publishes a GitHub Release with generated notes only after **both
+architectures succeed**. No personal access token or release secret is required: publishing uses
 GitHub Actions' built-in repository token. Actions must be enabled in the repository.
 
 | System | Architecture | Downloads |
 | --- | --- | --- |
 | Linux (Ubuntu 24.04 build baseline) | x64 and ARM64 | Portable tar archive and Debian package |
-| Windows | x64 | Portable ZIP |
-| macOS 14+ | Intel and Apple Silicon | App bundle ZIP and drag-to-Applications DMG |
 
 Every filename includes the version, system, and architecture. Each download has
 an individual SHA-256 checksum; the release also includes a combined checksum
@@ -205,28 +197,24 @@ use the existing per-user database location.
 
 The [GPUI integration guide](https://nsh.dev/docs/gpui/) describes embedding a Rust
 root in a GPUI host. [src/main.rs](../src/main.rs) does this using NSH's GPUI
-launcher; the release workflow selects it with:
+launcher. To build it locally on Linux:
 
 ```sh
 cargo run --no-default-features --features gpui
 cargo build --release --locked --no-default-features --features gpui
 ```
 
-Plain `cargo run` retains the existing native launcher and its tray integration.
-`nsh package` still builds NSH's OS-native runners, not this GPUI host. The release
-workflow deliberately builds our executable and packages it with the existing
-[packaging helper](../.github/scripts/package.py). Desktop CI checks both backends.
-GPUI uses Metal on macOS, DirectX on Windows, and Vulkan on Linux. Its
-runtime-shaders feature compiles Metal shaders at startup, so CI does not need to
-download Xcode's Metal Toolchain. Web views, video, and the JavaScript runtime are
-not enabled in this Rust-only GPUI host.
+Plain `cargo run` uses the native GTK 4 launcher and its tray integration, as do
+release builds. `nsh package --target linux` builds NSH's native runner, not the
+GPUI host. GPUI requires a working Vulkan driver, Wayland or X11, and libxkbcommon.
+Web views, video, and the JavaScript runtime are not enabled in this Rust-only host.
 
 Linux GPUI build prerequisites (Ubuntu 24.04):
 
 ```sh
 sudo apt-get install clang libclang-dev pkg-config libfontconfig-dev libfreetype-dev \
   libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-  libzstd-dev libvulkan-dev
+  libzstd-dev libvulkan-dev libasound2-dev
 ```
 
 ### Publish a version
@@ -257,18 +245,10 @@ GitHub's hosted ARM runners (available for public repositories).
 
 ### Install and verify
 
-- **Windows:** extract the ZIP before launching the app.
-- **macOS:** open the architecture-specific DMG and drag Pomoterra into
-  Applications, or extract the app bundle ZIP. Bundles are ad-hoc signed for
-  integrity, **not Developer ID signed or notarized**. Gatekeeper may block them;
-  follow your organization's policy for unnotarized applications. Apple Silicon
-  and Intel downloads are separate, not universal binaries.
-- **Linux:** install the Debian package with your distribution's package installer
-  so linked-library dependencies are resolved, or extract the portable archive.
-  GPUI also requires a working Vulkan driver, Wayland or X11, and libxkbcommon.
-  Portable does not mean statically linked. Packages are built on Ubuntu 24.04
-  and are not guaranteed to run on older distributions. GPUI releases currently
-  have no close-to-tray behavior.
+Install the Debian package with your distribution's package installer so
+linked-library dependencies are resolved, or extract the portable archive.
+Portable does not mean statically linked. Packages are built on Ubuntu 24.04
+and are not guaranteed to run on older distributions.
 
 To verify downloads on Linux, place the release files and checksum manifest in
 one directory and run:
@@ -277,13 +257,10 @@ one directory and run:
 sha256sum --check SHA256SUMS
 ```
 
-Packaging checks native executable architecture (and Windows GUI subsystem),
-verifies archived executable hashes, extracts and checks Debian packages, and
-verifies macOS bundle signatures and disk images. These are structural checks,
-not native GUI smoke tests. Windows packages are unsigned; macOS packages are
-not notarized. App stores, Homebrew, Winget, APT repositories, Flatpak, mobile,
-and browser releases are **not** published by this workflow; these require
-separate distribution metadata, infrastructure, or signing credentials.
+Packaging checks ELF architecture, verifies archived executable hashes, and
+extracts and checks Debian packages. These are structural checks, not GUI smoke
+tests. This workflow does not publish APT repositories, Flatpak, mobile, or
+browser releases.
 
 The [packaging helper](../.github/scripts/package.py) uses Python 3.11+ and the
 standard library. Run its local tests with:
@@ -294,8 +271,7 @@ python3 .github/scripts/package.py metadata --tag v0.1.3
 ```
 
 Use the actual current version for the metadata check. Native package generation
-also requires the platform's build tools (Debian packaging tools on Linux and
-Apple command-line tools on macOS).
+also requires the Debian packaging tools (`dpkg-dev`).
 
 ## Icons
 
@@ -303,9 +279,8 @@ Apple command-line tools on macOS).
 
 The app uses the original [Pomoterra logo](../.github/assets/logo.svg) for its
 application identity and native tray. Generated platform assets live in
-[`assets/icons`](../assets/icons). Windows builds embed the multi-resolution icon
-in the executable; macOS release bundles declare their icon for Finder and the
-Dock. Native Linux builds embed the logo as a GTK icon resource, so the window
+[`assets/icons`](../assets/icons). Native Linux builds embed the logo as a GTK
+icon resource, so the window
 and X11 taskbar can use it even when running an uninstalled development binary.
 Building this backend requires `glib-compile-resources` from the GLib development
 tools. Linux Debian packages also install an app-ID-matched desktop entry and
@@ -316,12 +291,10 @@ Portable Linux archives include a `share` directory. For launcher and taskbar
 integration, put the extracted executable on your PATH and copy the contents of
 that directory into your user data directory (normally `.local/share` under your
 home directory). A raw development binary does not install desktop integration.
-macOS development binaries likewise need the packaged app bundle for the Dock icon.
 
 After changing the source logo, regenerate and commit the derived assets with
 `python3 .github/scripts/generate_icons.py`. Regeneration requires `rsvg-convert`
-and ImageMagick; ordinary builds and packaging use the checked-in assets and do
-not need either image tool. NSH-generated runners are separate from this project's
+but ordinary builds and packaging use the checked-in image. NSH-generated runners are separate from this project's
 Rust executable and release packaging.
 
 ### UI icons

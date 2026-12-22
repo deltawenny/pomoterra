@@ -15,7 +15,12 @@ pub(crate) use config::config_tab;
 pub(crate) use controls::timer_controls;
 pub(crate) use header::{Tab, tab_header};
 pub(crate) use history::history_tab;
-pub(crate) use profiles::{choose as choose_profile, profile_picker, quick_profile_switcher};
+#[cfg(any(
+    test,
+    all(feature = "native", not(feature = "gpui"), target_os = "linux")
+))]
+pub(crate) use profiles::choose as choose_profile;
+pub(crate) use profiles::{profile_picker, quick_profile_switcher};
 pub(crate) use session_note::session_note;
 pub(crate) use settings::settings_tab;
 pub(crate) use timer_display::timer_display;

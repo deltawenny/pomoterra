@@ -1,4 +1,4 @@
-//! Circular, theme-aware countdown glyphs shared by native tray backends.
+//! Circular, theme-aware countdown glyphs for the tray icon.
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::store::{Phase, TimerState};

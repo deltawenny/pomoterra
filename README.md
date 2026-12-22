@@ -69,25 +69,17 @@
 
 - **Local persistence** — profiles, settings, schedules, and completed sessions are saved in a local SQLite database.
 
-- **Native desktop tray support** — packaged desktop builds keep working when you close the window to the system tray or menu bar. Timers and scheduled breaks continue while the window is hidden.
+- **Native desktop tray support** — packaged Linux builds keep working when you close the window to the system tray. Timers and scheduled breaks continue while the window is hidden.
 
 ## :computer: Installation
 
-Download a package for your system from the **[latest release](https://github.com/deltawenny/pomoterra/releases/latest)**.
+Pomoterra supports Linux on x64 and ARM64. Windows and macOS are no longer supported.
 
-| Platform | Architecture | Package |
-| --- | --- | --- |
-| Linux | x64 / ARM64 | Debian package or portable tar archive |
-| Windows | x64 | Portable ZIP |
-| macOS 14+ | Intel / Apple Silicon | DMG or app bundle ZIP |
-
-- **Windows:** extract the ZIP before launching the app. Packages are unsigned.
-- **macOS:** open the DMG and drag Pomoterra into Applications, or extract the app bundle ZIP. Choose the correct architecture. Builds are ad-hoc signed, not notarized; Gatekeeper may block them.
-- **Linux:** use your distribution's package installer for the Debian package, or extract the archive. Builds target Ubuntu 24.04 and require Vulkan, Wayland or X11, and libxkbcommon; older distributions may not be compatible.
+Download a Debian package or portable tar archive from the **[latest release](https://github.com/deltawenny/pomoterra/releases/latest)**. Use your distribution's package installer for the Debian package, or extract the archive. Builds use GTK 4 and target Ubuntu 24.04; older distributions may not be compatible.
 
 Every download includes a SHA-256 checksum. See the [installation and verification guide](docs/technical-guide.md#install-and-verify) for details and platform limitations.
 
-> **Background operation:** with Close to Tray enabled (the default), closing the window hides the app to the system tray or macOS menu bar when a tray host is available. On Linux, a StatusNotifier-compatible tray host is required; if unavailable, closing exits normally. Native completion notifications depend on operating-system permissions and notification services.
+> **Background operation:** with Close to Tray enabled (the default), closing the window hides the app to the system tray. A StatusNotifier-compatible tray host is required; if unavailable, closing exits normally. Native completion notifications depend on operating-system permissions and notification services.
 
 ## :hammer_and_wrench: Development
 

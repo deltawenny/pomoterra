@@ -37,39 +37,24 @@ jobs:
         run: python -m unittest discover -s .github/scripts -p 'test_*.py' -v
 
   package:
-    name: Package ${{ matrix.platform }} ${{ matrix.arch }}
+    name: Package Linux ${{ matrix.arch }}
     needs: prepare
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
-            platform: linux
             arch: x64
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
-            platform: linux
             arch: arm64
             target: aarch64-unknown-linux-gnu
-          - os: windows-2022
-            platform: windows
-            arch: x64
-            target: x86_64-pc-windows-msvc
-          - os: macos-15-intel
-            platform: macos
-            arch: x64
-            target: x86_64-apple-darwin
-          - os: macos-15
-            platform: macos
-            arch: arm64
-            target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TARGET_DIR: target
       CARGO_PROFILE_RELEASE_LTO: 'true'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
       CARGO_PROFILE_RELEASE_STRIP: symbols
-      MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -82,7 +67,6 @@ jobs:
         with:
           key: release-${{ matrix.target }}
       - name: Install Linux build and packaging dependencies
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libpango1.0-dev libegl1-mesa-dev libasound2-dev dpkg-dev
@@ -91,11 +75,11 @@ jobs:
       - name: Build native desktop launcher
         run: cargo build --locked --release --target ${{ matrix.target }} --bin nsh-app-pomoterra
       - name: Create and verify distributables
-        run: python .github/scripts/package.py package --target ${{ matrix.target }} --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}
+        run: python .github/scripts/package.py package --target ${{ matrix.target }} --arch ${{ matrix.arch }}
       - name: Upload distributables
         uses: actions/upload-artifact@v4
         with:
-          name: pomoterra-${{ matrix.platform }}-${{ matrix.arch }}
+          name: pomoterra-linux-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
           retention-days: 30
@@ -141,4 +125,4 @@ jobs:
             args+=(--prerelease=false)
           fi
           gh release edit "$RELEASE_TAG" "${args[@]}"
-          echo "Published Pomoterra $RELEASE_TAG for Linux, Windows, and macOS." >> "$GITHUB_STEP_SUMMARY"
+          echo "Published Pomoterra $RELEASE_TAG for Linux x64 and ARM64." >> "$GITHUB_STEP_SUMMARY"

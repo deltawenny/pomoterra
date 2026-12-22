@@ -46,44 +46,24 @@ class PackagingTests(unittest.TestCase):
             with self.subTest(version=version), self.assertRaises(ValueError):
                 packaging.metadata(self.root)
 
-    def test_native_headers_and_wrong_architectures(self):
+    def test_elf_headers_and_wrong_architectures(self):
         binary = self.root / "binary"
-        for platform, arch, machine in [
-            ("linux", "x64", 62), ("linux", "arm64", 183),
-            ("macos", "x64", 0x01000007), ("macos", "arm64", 0x0100000C),
-        ]:
+        for arch, machine in [("x64", 62), ("arm64", 183)]:
             data = bytearray(64)
-            if platform == "linux":
-                data[:6] = b"\x7fELF\x02\x01"
-                struct.pack_into("<H", data, 18, machine)
-            else:
-                data[:4] = b"\xcf\xfa\xed\xfe"
-                struct.pack_into("<I", data, 4, machine)
+            data[:6] = b"\x7fELF\x02\x01"
+            struct.pack_into("<H", data, 18, machine)
             binary.write_bytes(data)
-            with self.subTest(platform=platform, arch=arch):
-                packaging.verify_binary(binary, platform, arch)
+            with self.subTest(arch=arch):
+                packaging.verify_binary(binary, arch)
                 with self.assertRaises(ValueError):
-                    packaging.verify_binary(binary, platform, "arm64" if arch == "x64" else "x64")
+                    packaging.verify_binary(binary, "arm64" if arch == "x64" else "x64")
 
-    def test_windows_gui_header_validation(self):
-        binary = self.root / "pomoterra.exe"
-        data = bytearray(256)
-        data[:2] = b"MZ"
-        struct.pack_into("<I", data, 0x3C, 64)
-        data[64:68] = b"PE\0\0"
-        struct.pack_into("<H", data, 68, 0x8664)
-        struct.pack_into("<H", data, 88, 0x20B)
-        struct.pack_into("<H", data, 156, 2)
-        binary.write_bytes(data)
-        packaging.verify_binary(binary, "windows", "x64")
-        struct.pack_into("<H", data, 156, 3)
-        binary.write_bytes(data)
-        with self.assertRaises(ValueError):
-            packaging.verify_binary(binary, "windows", "x64")
-        for invalid in [b"", b"MZ", b"not executable"]:
+    def test_non_elf_and_truncated_headers_are_rejected(self):
+        binary = self.root / "binary"
+        for invalid in (bytes(64), b"\x7fELF\x02\x01"):
             binary.write_bytes(invalid)
             with self.assertRaises(ValueError):
-                packaging.verify_binary(binary, "windows", "x64")
+                packaging.verify_binary(binary, "x64")
 
     def test_linux_desktop_icon_matches_application_id(self):
         self.write_metadata()
@@ -107,36 +87,19 @@ class PackagingTests(unittest.TestCase):
             (destination / f"icons/hicolor/256x256/apps/{app_id}.png").read_bytes(), b"png",
         )
 
-    def test_checked_in_icon_formats(self):
+    def test_checked_in_png_icon(self):
         icons = packaging.ROOT / "assets/icons"
         png = (icons / "pomoterra.png").read_bytes()
         self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack_from(">II", png, 16), (256, 256))
-        self.assertEqual(len((icons / "pomoterra.rgba").read_bytes()), 64 * 64 * 4)
-        ico = (icons / "pomoterra.ico").read_bytes()
-        self.assertEqual(struct.unpack_from("<HHH", ico), (0, 1, 7))
-        icns = (icons / "pomoterra.icns").read_bytes()
-        self.assertEqual(icns[:4], b"icns")
-        self.assertEqual(struct.unpack_from(">I", icns, 4)[0], len(icns))
-        offset = 8
-        sizes = []
-        while offset < len(icns):
-            size = struct.unpack_from(">I", icns, offset + 4)[0]
-            self.assertGreater(size, 8)
-            self.assertEqual(icns[offset + 8:offset + 16], b"\x89PNG\r\n\x1a\n")
-            sizes.append(struct.unpack_from(">II", icns, offset + 24))
-            offset += size
-        self.assertEqual(offset, len(icns))
-        self.assertEqual(sizes, [(s, s) for s in (16, 32, 64, 128, 256, 512, 1024)])
 
-    def test_archives_preserve_binary(self):
+    def test_tar_archive_preserves_binary(self):
         stage = self.root / "pomoterra-test"
         stage.mkdir()
         binary = stage / "pomoterra"
         binary.write_bytes(b"test executable\x00\xff")
         binary.chmod(0o755)
         (stage / "THIRD_PARTY_NOTICES.md").write_text("License notices")
-        packaging.make_zip(stage, self.root / "test.zip", binary)
         packaging.make_tar(stage, self.root / "test.tar.gz", binary)
 
 

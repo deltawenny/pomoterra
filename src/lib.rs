@@ -8,17 +8,15 @@ mod icons;
 mod persistence;
 mod store;
 
-#[cfg(all(
-    feature = "native",
-    not(feature = "gpui"),
-    any(target_os = "linux", target_os = "windows", target_os = "macos")
-))]
+#[cfg(all(feature = "native", not(feature = "gpui"), target_os = "linux"))]
 mod desktop;
+#[cfg(all(feature = "native", not(feature = "gpui"), target_os = "linux"))]
+use components::choose_profile;
 
 use chrono::{Datelike, Local, Timelike};
 use components::{
-    GREY, Tab, choose_profile, config_tab, history_tab, profile_picker, quick_profile_switcher,
-    session_note, settings_tab, tab_header, timer_controls, timer_display,
+    GREY, Tab, config_tab, history_tab, profile_picker, quick_profile_switcher, session_note,
+    settings_tab, tab_header, timer_controls, timer_display,
 };
 use nsh_core::prelude::*;
 use persistence::Library;
@@ -82,12 +80,6 @@ fn constrain_window_size() {
 pub fn App() -> impl IntoElement {
     #[cfg(all(feature = "native", not(feature = "gpui"), target_os = "linux"))]
     constrain_window_size();
-    #[cfg(all(
-        feature = "native",
-        not(feature = "gpui"),
-        any(target_os = "windows", target_os = "macos")
-    ))]
-    desktop::install();
 
     let mut loaded = Library::load();
     let active_id = loaded
@@ -107,17 +99,9 @@ pub fn App() -> impl IntoElement {
     i18n::provide(library);
     let active = signal(active_id);
     let timer = signal(initial_timer);
-    #[cfg(all(
-        feature = "native",
-        not(feature = "gpui"),
-        any(target_os = "linux", target_os = "windows", target_os = "macos")
-    ))]
+    #[cfg(all(feature = "native", not(feature = "gpui"), target_os = "linux"))]
     effect(move || desktop::update_settings(&library.get().settings));
-    #[cfg(all(
-        feature = "native",
-        not(feature = "gpui"),
-        any(target_os = "linux", target_os = "windows", target_os = "macos")
-    ))]
+    #[cfg(all(feature = "native", not(feature = "gpui"), target_os = "linux"))]
     effect(move || desktop::update_timer(&timer.get(), &library.get(), active.get()));
     // Observe only rule changes, not each countdown tick, before writing SQLite.
     let saved_rules = signal(timer.get().rules.clone());
@@ -164,22 +148,14 @@ pub fn App() -> impl IntoElement {
     let selected = signal(Tab::Timer);
 
     set_interval(Duration::from_millis(200), move || {
-        #[cfg(all(
-            feature = "native",
-            not(feature = "gpui"),
-            any(target_os = "linux", target_os = "windows", target_os = "macos")
-        ))]
+        #[cfg(all(feature = "native", not(feature = "gpui"), target_os = "linux"))]
         if let Some(id) = desktop::take_profile_request() {
             // Ignore stale menu entries and selecting the already-active profile.
             if id != active.get() && library.get().settings.quick_profiles.contains(&id) {
                 choose_profile(timer, library, active, id);
             }
         }
-        #[cfg(all(
-            feature = "native",
-            not(feature = "gpui"),
-            any(target_os = "linux", target_os = "windows", target_os = "macos")
-        ))]
+        #[cfg(all(feature = "native", not(feature = "gpui"), target_os = "linux"))]
         if let Some(running) = desktop::take_playback_request() {
             if timer.get().running != running {
                 timer.update(|state| state.toggle(Instant::now()));
@@ -208,16 +184,12 @@ pub fn App() -> impl IntoElement {
                     audio::play_completion();
                     announce_for_accessibility("Session complete. Your next session is ready.");
                 }
-                let show = match phase {
-                    store::Phase::Focus => settings.show_after_focus,
-                    store::Phase::Break => settings.show_after_break,
-                };
-                #[cfg(all(
-                    feature = "native",
-                    not(feature = "gpui"),
-                    any(target_os = "linux", target_os = "windows", target_os = "macos")
-                ))]
+                #[cfg(all(feature = "native", not(feature = "gpui"), target_os = "linux"))]
                 {
+                    let show = match phase {
+                        store::Phase::Focus => settings.show_after_focus,
+                        store::Phase::Break => settings.show_after_break,
+                    };
                     if show {
                         desktop::request_show();
                     }
