@@ -189,6 +189,13 @@ and publishes a GitHub Release with generated notes only after **both
 architectures succeed**. No personal access token or release secret is required: publishing uses
 GitHub Actions' built-in repository token. Actions must be enabled in the repository.
 
+Release builds use ThinLTO and Cargo's default parallel code generation, and
+unit tests omit debug symbols to reduce CI compilation time. Pushes to `main`
+that change the Cargo manifests/lockfile or release workflow also run the build
+matrix (without publishing a release). This warms the per-architecture Rust
+caches on the default branch, where subsequent version tags can restore them.
+Caches from previous tags alone cannot be reused by new tags.
+
 | System | Architecture | Downloads |
 | --- | --- | --- |
 | Linux (Ubuntu 24.04 build baseline) | x64 and ARM64 | Portable tar archive and Debian package |
@@ -227,7 +234,8 @@ sudo apt-get install clang libclang-dev pkg-config libfontconfig-dev libfreetype
 1. Set the same version in [Cargo.toml](../Cargo.toml) and [nsh.json](../nsh.json),
    update the root package version in [Cargo.lock](../Cargo.lock) by running Cargo,
    and increment the app build number in [nsh.json](../nsh.json).
-2. Commit and push those changes.
+2. Commit and push those changes to `main`. For a warm release cache, wait for
+   the branch's Desktop release workflow to finish successfully.
 3. Tag that commit and push the tag (for example, after setting version 0.1.3):
 
 ```sh

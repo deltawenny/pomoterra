@@ -3,6 +3,13 @@ name: Desktop release
 on:
   push:
     tags: ['v*']
+    # Seed release caches on the default branch when build inputs change.
+    # GitHub does not apply path filters to tag pushes.
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/release.yml
   workflow_dispatch:
 
 permissions:
@@ -52,9 +59,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TARGET_DIR: target
-      CARGO_PROFILE_RELEASE_LTO: 'true'
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
+      # ThinLTO keeps cross-crate optimization while allowing parallel codegen.
+      CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_STRIP: symbols
+      # CI unit tests do not need full debug symbols.
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
