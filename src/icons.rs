@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 /// NSH serves and packages this font for generated runners and TSX entries.
 pub const ASSETS: &[AssetFile] = &[AssetFile {
     uri: "asset:/@nsh-app-pomoterra/lucide.ttf",
-    source: concat!(env!("OUT_DIR"), "/lucide.ttf"),
+    source: Some(concat!(env!("OUT_DIR"), "/lucide.ttf")),
     kind: AssetKind::Font,
 }];
 

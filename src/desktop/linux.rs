@@ -11,7 +11,7 @@ use ksni::blocking::TrayMethods;
 use nsh_platform_linux::gtk4::{self as gtk, glib, prelude::*};
 
 thread_local! {
-    static WINDOWS: RefCell<Vec<glib::WeakRef<gtk::ApplicationWindow>>> = const { RefCell::new(Vec::new()) };
+    static WINDOWS: RefCell<Vec<glib::WeakRef<gtk::Window>>> = const { RefCell::new(Vec::new()) };
 }
 
 enum Event {
@@ -152,7 +152,7 @@ fn tray_icons(state: TrayState) -> Result<Vec<ksni::Icon>, String> {
 }
 
 /// Make the app icon available without requiring an installed icon theme entry.
-fn install_app_icon(window: &gtk::ApplicationWindow) {
+fn install_app_icon(window: &gtk::Window) {
     static REGISTER: std::sync::Once = std::sync::Once::new();
     REGISTER.call_once(|| {
         gtk::gio::resources_register_include!("pomoterra.gresource")
@@ -172,7 +172,7 @@ fn install_app_icon(window: &gtk::ApplicationWindow) {
 
 /// Install once per native window, including windows created by NSH runners.
 /// Until a tray host confirms registration, closing retains normal GTK behavior.
-pub(crate) fn install(window: &gtk::ApplicationWindow) {
+pub(crate) fn install(window: &gtk::Window) {
     let already_installed = WINDOWS.with_borrow_mut(|windows| {
         windows.retain(|weak| weak.upgrade().is_some());
         if windows
@@ -292,6 +292,7 @@ pub(crate) fn install(window: &gtk::ApplicationWindow) {
     let mut rendered_menu = None;
     glib::timeout_add_local(Duration::from_millis(100), move || {
         let Some(window) = weak_window.upgrade() else {
+            super::TRAY_AVAILABLE.store(false, std::sync::atomic::Ordering::Release);
             if let Some(handle) = handle.take() {
                 handle.shutdown();
             }
@@ -304,6 +305,7 @@ pub(crate) fn install(window: &gtk::ApplicationWindow) {
             match event {
                 Event::Ready(Ok(tray)) => {
                     available.set(true);
+                    super::TRAY_AVAILABLE.store(true, std::sync::atomic::Ordering::Release);
                     handle = Some(tray);
                 }
                 Event::Ready(Err(error)) => {
@@ -318,6 +320,7 @@ pub(crate) fn install(window: &gtk::ApplicationWindow) {
                 }
                 Event::Online(online) => {
                     available.set(online);
+                    super::TRAY_AVAILABLE.store(online, std::sync::atomic::Ordering::Release);
                     if !online {
                         window.present();
                     }
@@ -326,6 +329,7 @@ pub(crate) fn install(window: &gtk::ApplicationWindow) {
         }
         if handle.as_ref().is_some_and(|tray| tray.is_closed()) {
             available.set(false);
+            super::TRAY_AVAILABLE.store(false, std::sync::atomic::Ordering::Release);
             window.present();
             return glib::ControlFlow::Break;
         }
@@ -366,8 +370,8 @@ mod tests {
     fn bundled_app_icon_is_available_without_installation() {
         gtk::init().expect("initialize GTK");
         let window = gtk::ApplicationWindow::builder().build();
-        install_app_icon(&window);
-        install_app_icon(&window);
+        install_app_icon(window.upcast_ref());
+        install_app_icon(window.upcast_ref());
         assert_eq!(
             window.icon_name().as_deref(),
             Some("com.deltawenny.pomoterra")
@@ -398,8 +402,8 @@ mod tests {
         app.connect_activate(move |app| {
             let window = gtk::ApplicationWindow::builder().application(app).build();
             window.present();
-            install(&window);
-            install(&window); // Repeated component setup must not add another tray.
+            install(window.upcast_ref());
+            install(window.upcast_ref()); // Repeated component setup must not add another tray.
             let app = app.clone();
             let result = result.clone();
             glib::timeout_add_local_once(Duration::from_secs(3), move || {

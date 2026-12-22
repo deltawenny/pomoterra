@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use nsh_core::element::desktop;
+use nsh_core::{desktop::WindowMode, element::desktop};
 use nsh_core::prelude::*;
 
 use super::{GREY, phase_color};
@@ -8,6 +8,7 @@ use crate::icons::{Icon, icon};
 use crate::store::TimerState;
 
 pub(crate) fn timer_controls(timer: Signal<TimerState>, announcements: Signal<bool>) -> View {
+    let window = desktop::current_window();
     view()
         .h(px(56.0))
         .flex_row()
@@ -38,7 +39,15 @@ pub(crate) fn timer_controls(timer: Signal<TimerState>, announcements: Signal<bo
             timer,
             "toggle_full_screen",
             Icon::Maximize,
-            desktop::toggle_full_screen,
+            move || {
+                if let Some(state) = window.state() {
+                    window.set_mode(if state.mode == WindowMode::FullScreen {
+                        WindowMode::Normal
+                    } else {
+                        WindowMode::FullScreen
+                    });
+                }
+            },
         ))
 }
 

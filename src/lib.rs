@@ -60,17 +60,28 @@ fn flush_completed(timer: Signal<TimerState>, library: Signal<Library>, profile_
 /// Native window decorations are added by each platform, not included here.
 pub const MIN_WINDOW_SIZE: (i32, i32) = (340, 552);
 
-// NSH 0.4 has no window-size constraints API. Apply GTK's native minimum
-// on its UI thread so this works with both `cargo run` and `nsh run`.
+// NSH 0.10 creates the visible window asynchronously, after building its
+// content. Install GTK tray integration on that window, not the hidden host.
 #[cfg(all(feature = "native", not(feature = "gpui"), target_os = "linux"))]
-fn constrain_window_size() {
+fn install_desktop() {
     use nsh_platform_linux::gtk4::{self as gtk, prelude::*};
 
-    gtk::glib::idle_add_once(|| {
-        for window in gtk::Window::list_toplevels() {
-            if let Ok(window) = window.downcast::<gtk::ApplicationWindow>() {
-                desktop::install(&window);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    gtk::glib::timeout_add(Duration::from_millis(50), move || {
+        for widget in gtk::Window::list_toplevels() {
+            if let Ok(window) = widget.downcast::<gtk::Window>() {
+                if !window.is::<gtk::ApplicationWindow>()
+                    && window.title().as_deref() == Some("Pomoterra")
+                {
+                    desktop::install(&window);
+                    return gtk::glib::ControlFlow::Break;
+                }
             }
+        }
+        if Instant::now() >= deadline {
+            gtk::glib::ControlFlow::Break
+        } else {
+            gtk::glib::ControlFlow::Continue
         }
     });
 }
@@ -78,8 +89,34 @@ fn constrain_window_size() {
 /// The operating system supplies the window chrome.
 #[component]
 pub fn App() -> impl IntoElement {
+    use nsh_core::{desktop::WindowAttributes, element::desktop as windowing};
+    let dimensions = size(px(MIN_WINDOW_SIZE.0 as f32), px(MIN_WINDOW_SIZE.1 as f32));
+    let mut attributes = WindowAttributes::default();
+    attributes.min_size = Some(Some(dimensions));
+    attributes.close_on_press = Some(false);
+    windowing::window()
+        .id("main")
+        .title("Pomoterra")
+        .default_size(dimensions)
+        .attributes(attributes)
+        .content(|| {
+            let window = windowing::current_window();
+            let close_window = window.clone();
+            window.on_close_press(move |_| {
+                #[cfg(all(feature = "native", not(feature = "gpui"), target_os = "linux"))]
+                if desktop::close_to_tray() && desktop::tray_available() {
+                    close_window.hide();
+                    return;
+                }
+                windowing::quit();
+            });
+            app_content()
+        })
+}
+
+fn app_content() -> impl IntoElement {
     #[cfg(all(feature = "native", not(feature = "gpui"), target_os = "linux"))]
-    constrain_window_size();
+    install_desktop();
 
     let mut loaded = Library::load();
     let active_id = loaded

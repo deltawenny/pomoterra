@@ -3,6 +3,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
 static SHOW_REQUESTED: AtomicBool = AtomicBool::new(false);
+static TRAY_AVAILABLE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn tray_available() -> bool {
+    TRAY_AVAILABLE.load(Ordering::Acquire)
+}
 
 pub(crate) fn update_settings(settings: &crate::persistence::AppSettings) {
     CLOSE_TO_TRAY.store(settings.close_to_tray, Ordering::Relaxed);
