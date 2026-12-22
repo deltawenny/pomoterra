@@ -98,6 +98,26 @@ test("rule sliders update the timer and round counter", async () => {
   expect(app.texts()).toContain("1 / 10");
 });
 
+test("keeps paused progress when canceling a timer rule change", async () => {
+  const app = await open(".");
+  await app.press("Start timer");
+  await app.wait(1250);
+  await app.press("Pause timer");
+  const paused = app.texts().find((value) => /^24 : \d{2}$/.test(value));
+  expect(paused).toBeDefined();
+
+  await app.press("Config");
+  await app.drag("label:Stay focused", { x: 1000, y: 0 });
+  expect(app.texts()).toContain("Change timer rules?");
+  await expect(app.press("Discard progress and change rules")).rejects.toMatchObject({
+    code: "ERR_NSH_TEST_DISABLED",
+  });
+  await app.press("Keep current progress");
+  expect(app.texts()).toContain("25 mins");
+  await app.press("Timer");
+  expect(app.texts()).toContain(paused);
+});
+
 test("starts, pauses, and resets the timer", async () => {
   const app = await open(".");
   await app.press("Start timer");

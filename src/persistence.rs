@@ -366,7 +366,25 @@ impl Database {
     }
 
     pub fn record_and_checkpoint(&self, profile: &Profile, timer: &TimerState) -> Result<()> {
+        self.record_checkpoint(profile, timer, false)
+    }
+
+    /// Persist changed rules, history and fresh progress as one operation.
+    pub fn apply_timer_rules(&self, profile: &Profile, timer: &TimerState) -> Result<()> {
+        self.record_checkpoint(profile, timer, true)
+    }
+
+    fn record_checkpoint(
+        &self,
+        profile: &Profile,
+        timer: &TimerState,
+        change_rules: bool,
+    ) -> Result<()> {
         let value = serde_json::to_string(timer).map_err(|error| error.to_string())?;
+        let rules = change_rules
+            .then(|| serde_json::to_string(&timer.rules))
+            .transpose()
+            .map_err(|error| error.to_string())?;
         let sessions = timer
             .completed
             .iter()
@@ -376,6 +394,13 @@ impl Database {
             let mut transaction = db.transaction().await?;
             for (focus, seconds) in sessions {
                 Self::insert_session(&mut transaction, profile, focus, seconds).await?;
+            }
+            if let Some(rules) = rules {
+                StoredProfile::filter_by_id(profile.id)
+                    .update()
+                    .rules(rules)
+                    .exec(&mut transaction)
+                    .await?;
             }
             Self::write_timer(&mut transaction, profile.id, value).await?;
             transaction.commit().await
@@ -738,6 +763,59 @@ mod tests {
             assert!(db.sessions().unwrap().is_empty());
         }
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn rule_changes_atomically_save_partial_focus_with_old_profile_billing() {
+        use std::time::{Duration, Instant};
+
+        let db = Database::open_path(Path::new(":memory:")).unwrap();
+        let mut profile = db.profiles().unwrap().remove(0);
+        profile.payable = true;
+        profile.rate = 4200;
+        profile.currency = "EUR".into();
+        db.save_profile(&profile).unwrap();
+        let mut timer = TimerState::default();
+        timer.note = "Working on the report".into();
+        let now = Instant::now();
+        timer.toggle(now);
+        timer.toggle(now + Duration::from_secs(94));
+        db.save_timer(profile.id, &timer).unwrap();
+
+        let mut next = timer.clone();
+        next.commit_partial_focus();
+        next.configure(|rules| rules.focus_minutes = 1);
+        db.run(async |db| {
+            toasty::sql::statement(
+                "CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON settings
+                 BEGIN SELECT RAISE(ABORT, 'test checkpoint failure'); END",
+            )
+            .exec(db)
+            .await
+        })
+        .unwrap();
+        assert!(db.apply_timer_rules(&profile, &next).is_err());
+        assert!(db.sessions().unwrap().is_empty());
+        assert_eq!(db.profiles().unwrap(), [profile.clone()]);
+        assert_eq!(db.timers().unwrap().0[&profile.id], timer);
+
+        db.run(async |db| {
+            toasty::sql::statement("DROP TRIGGER reject_checkpoint")
+                .exec(db)
+                .await
+        })
+        .unwrap();
+        db.apply_timer_rules(&profile, &next).unwrap();
+        let sessions = db.sessions().unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].profile_id, profile.id);
+        assert_eq!(sessions[0].seconds, 94);
+        assert_eq!(sessions[0].note, timer.note);
+        assert_eq!(sessions[0].rate, 4200);
+        assert_eq!(sessions[0].currency, "EUR");
+        assert_eq!(db.profiles().unwrap()[0].rules, next.rules);
+        next.completed.clear();
+        assert_eq!(db.timers().unwrap().0[&profile.id], next);
     }
 
     #[test]

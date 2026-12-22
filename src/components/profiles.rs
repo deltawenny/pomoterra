@@ -312,7 +312,6 @@ pub(crate) fn profile_settings(
                     .accessibility_label(crate::i18n::optional("currency"))
                     .placeholder(crate::i18n::optional("currency"))
                     .empty(text(crate::i18n::tr("no_matching_currencies")).text_size(px(12.0)).text_color(rgb(GREY)).p(px(12.0)))
-                    .popup_class("min-w-[88px] bg-white border border-[#dddddd] rounded-md p-1 shadow-lg")
                     .on_change(move |value: &Vec<SharedString>| { if let Some(value) = value.first() { library.update(|data| data.edit(active.get(), |p| p.currency = value.to_string())); } })))
                 .child(text(crate::i18n::tr("hour")).text_size(px(11.0)))
         }))
@@ -340,6 +339,10 @@ pub(crate) fn text_button(label: &'static str, run: impl Fn() + 'static) -> View
 }
 
 pub(crate) fn dynamic_text_button(label: String, run: impl Fn() + 'static) -> View {
+    colored_text_button(label, BLUE, run)
+}
+
+pub(crate) fn colored_text_button(label: String, color: u32, run: impl Fn() + 'static) -> View {
     view()
         .role(AccessibilityRole::Button)
         .label(crate::i18n::tr(label.clone()))
@@ -352,7 +355,7 @@ pub(crate) fn dynamic_text_button(label: String, run: impl Fn() + 'static) -> Vi
         .child(
             text(crate::i18n::tr(label))
                 .text_size(px(12.0))
-                .text_color(rgb(BLUE)),
+                .text_color(rgb(color)),
         )
 }
 

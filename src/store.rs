@@ -126,13 +126,52 @@ impl TimerState {
             }
     }
 
+    /// Whether resetting the cycle would lose timer progress (including breaks).
+    pub fn has_progress(&self) -> bool {
+        self.running
+            || self.remaining != self.duration()
+            || self.started_at.is_some()
+            || self.session != 1
+            || self.phase != Phase::Focus
+    }
+
+    /// Uncommitted focus time, including focus interrupted by a scheduled break.
+    pub fn tracked_focus_seconds(&self) -> u64 {
+        let remaining = if self.phase == Phase::Focus {
+            self.remaining
+        } else if let Some(remaining) = self.interrupted_focus {
+            remaining
+        } else {
+            return 0;
+        };
+        (u64::from(self.rules.focus_minutes) * 60).saturating_sub(remaining)
+    }
+
+    /// Capture the current interval under the old rules before resetting it.
+    pub fn commit_partial_focus(&mut self) {
+        let seconds = self.tracked_focus_seconds();
+        if seconds > 0 {
+            let finished_at = chrono::Utc::now().timestamp();
+            self.completed.push(CompletedFocus {
+                started_at: self.started_at.unwrap_or(finished_at - seconds as i64),
+                finished_at,
+                seconds,
+                note: self.note.clone(),
+            });
+        }
+    }
+
     /// Rule edits start a fresh cycle, keeping duration and progress consistent.
     pub fn configure(&mut self, edit: impl FnOnce(&mut TimerRules)) {
+        let previous = self.rules.clone();
         edit(&mut self.rules);
         self.rules.focus_minutes = self.rules.focus_minutes.clamp(1, 120);
         self.rules.short_break_minutes = self.rules.short_break_minutes.clamp(1, 60);
         self.rules.long_break_minutes = self.rules.long_break_minutes.clamp(1, 60);
         self.rules.rounds = self.rules.rounds.clamp(1, 10);
+        if self.rules == previous {
+            return;
+        }
         self.phase = Phase::Focus;
         self.session = 1;
         self.special_duration = None;
@@ -303,6 +342,48 @@ mod tests {
         timer.configure(|rules| *rules = TimerRules::default());
         assert_eq!(timer.rules, TimerRules::default());
         assert_eq!(timer.remaining, FOCUS_SECONDS);
+    }
+
+    #[test]
+    fn unchanged_rules_preserve_running_and_restored_progress() {
+        let now = Instant::now();
+        let mut timer = TimerState::default();
+        assert!(!timer.has_progress());
+        timer.toggle(now);
+        timer.tick(now + Duration::from_secs(42));
+        let before = timer.clone();
+        timer.configure(|rules| *rules = TimerRules::default());
+        assert_eq!(timer, before);
+        let saved: TimerState =
+            serde_json::from_str(&serde_json::to_string(&timer).unwrap()).unwrap();
+        assert!(!saved.running);
+        assert!(saved.has_progress());
+        assert_eq!(saved.tracked_focus_seconds(), 42);
+    }
+
+    #[test]
+    fn partial_commit_counts_interrupted_focus_but_not_break_time() {
+        let now = Instant::now();
+        let mut timer = TimerState::default();
+        timer.rules.special_breaks[0] = SpecialBreak {
+            time: "09:30".into(),
+            minutes: "10".into(),
+        };
+        timer.toggle(now);
+        timer.check_special_break(1, 570, now + Duration::from_secs(81));
+        timer.tick(now + Duration::from_secs(100));
+        assert_eq!(timer.phase, Phase::Break);
+        assert!(timer.has_progress());
+        timer.commit_partial_focus();
+        assert_eq!(timer.completed[0].seconds, 81);
+
+        let mut regular = TimerState::default();
+        regular.toggle(now);
+        regular.tick(now + Duration::from_secs(FOCUS_SECONDS));
+        assert!(regular.has_progress());
+        regular.commit_partial_focus();
+        assert_eq!(regular.completed.len(), 1);
+        assert_eq!(regular.completed[0].seconds, FOCUS_SECONDS);
     }
 
     #[test]
