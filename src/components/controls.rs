@@ -1,7 +1,7 @@
 use std::time::Instant;
 
-use nsh_core::{desktop::WindowMode, element::desktop};
 use nsh_core::prelude::*;
+use nsh_core::{desktop::WindowMode, element::desktop};
 
 use super::{GREY, phase_color};
 use crate::icons::{Icon, icon};
