@@ -70,17 +70,19 @@ Desktop CI checks compilation and unit tests for the native Linux backend.
 
 The Config tab adjusts focus time (1–120 minutes), short and long breaks
 (1–60 minutes), and session rounds (1–10). Sliders support dragging and keyboard
-arrows. Changing a rule resets the timer to the first focus session. If the
-cycle has progress, a confirmation lets you keep it, save tracked focus time to
-history before changing the rules, or discard progress after a five-second delay.
-Restore Default resets the rules to 25/5/15 minutes and four rounds, and clears
-special breaks.
+arrows and show the draft value as you edit. **Apply Settings** saves the draft
+for the current profile and starts a fresh timer cycle. If the cycle has
+progress, close the confirmation to keep both that progress and the draft,
+save tracked focus time to history before applying, or discard progress after
+a five-second delay. With no edits pending, **Reset to Default** restores
+25/5/15 minutes and four rounds and clears special breaks. Switching profiles
+drops unapplied edits.
 
 Four optional special breaks each accept a local 24-hour start time (`HH:MM`)
 and a duration of 1–180 minutes. Incomplete or invalid entries have a red border
 and do not run. A matching time interrupts an active focus session once per day;
 after the break, the remaining focus time is ready to resume. Schedules only
-run while the app is open. Rules and schedules are saved automatically per profile in SQLite.
+run while the app is open. Applied rules and schedules are saved per profile in SQLite.
 
 The profile picker supports searching, adding, renaming, and deleting profiles.
 Switching profiles restores that profile's paused timer or initializes a fresh

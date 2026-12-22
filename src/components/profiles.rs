@@ -4,7 +4,7 @@ use super::{
     input::text_input,
 };
 use crate::{
-    icons::{Icon, icon},
+    icons::{Icon, checkmark, icon},
     persistence::{Library, color},
     store::TimerState,
 };
@@ -406,6 +406,9 @@ pub(crate) fn profile_settings(
                     view()
                         .w(px(20.0))
                         .h(px(20.0))
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
                         .border_1()
                         .border_color(rgb(BLUE))
                         .rounded(px(3.0))
@@ -418,7 +421,7 @@ pub(crate) fn profile_settings(
                                     .find(|p| p.id == active.get())
                                     .is_some_and(|p| p.payable)
                             },
-                            move || icon(Icon::Check, BLUE, 18.0),
+                            move || checkmark(BLUE, 16.0),
                         )),
                 )
                 .child(text(crate::i18n::tr("payable")).text_size(px(13.0))),

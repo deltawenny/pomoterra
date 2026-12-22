@@ -1,5 +1,5 @@
 use super::{BLUE, GREY};
-use crate::icons::{Icon, icon};
+use crate::icons::{Icon, checkmark, icon};
 use nsh_base::{ComboboxElement, SelectEntry, SelectItem, combobox as base_combobox};
 use nsh_core::prelude::*;
 
@@ -29,14 +29,12 @@ pub(super) fn combobox() -> ComboboxElement {
                 .justify_center()
                 .child(icon(Icon::ChevronDown, GREY, 13.0)),
         )
-        .popup_class(
-            "min-w-[200px] bg-white border border-[#dddddd] rounded-md p-1 shadow-lg",
-        )
+        .popup_class("min-w-[200px] bg-white border border-[#dddddd] rounded-md p-1 shadow-lg")
         // Keep the popup's available-space max-height intact. Cap the scroll
         // view instead so a tall dropdown cannot be shifted over its input.
         .list_class("min-h-0 max-h-[270px]")
         .item_class(
-            "group h-9 flex-col items-stretch justify-center px-3 rounded text-[#333333] focus:bg-[#edf6fc]",
+            "group h-9 flex-col items-stretch px-3 rounded text-[#333333] focus:bg-[#edf6fc]",
         )
         .render_item(option_content)
         .empty(
@@ -51,6 +49,7 @@ pub(super) fn combobox() -> ComboboxElement {
 fn option_content(entry: &SelectEntry) -> View {
     view()
         .w_full()
+        .h_full()
         .min_w(px(0.0))
         .flex_row()
         .items_center()
@@ -62,7 +61,7 @@ fn option_content(entry: &SelectEntry) -> View {
                 .text_size(px(12.0))
                 .truncate(),
         )
-        .child(icon(Icon::Check, 0x333333, 14.0).app_class("opacity-0 group-selected:opacity-100"))
+        .child(checkmark(0x333333, 14.0).app_class("opacity-0 group-selected:opacity-100"))
 }
 
 /// Sort display titles without changing selection values or persistence order.

@@ -105,17 +105,23 @@ fn play_pause_button(timer: Signal<TimerState>) -> View {
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .active(|s| s.opacity(0.5))
         .on_press(move || timer.update(|state| state.toggle(Instant::now())))
-        .child(dynamic(move || {
-            icon(
-                if timer.get().running {
-                    Icon::Pause
-                } else {
-                    Icon::Play
-                },
-                color(),
-                28.0,
-            )
-        }))
+        .child(nsh_core::element::svg(move || {
+            // Center both shapes in the same view box. The play triangle
+            // sits slightly right of center to balance its heavier left edge.
+            let path = if timer.with(|state| state.running) {
+                "M8 4h2v16H8z M14 4h2v16h-2z"
+            } else {
+                "M6 3l15 9-15 9z"
+            };
+            let color = color();
+            nsh_core::element::ImageSrc::svg_markup(&format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{path}" fill="none" stroke="#{color:06x}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+            ))
+        })
+        .w(px(26.0))
+        .h(px(26.0))
+        .flex_shrink_0()
+        .accessibility_elements_hidden(true))
 }
 
 fn announcement_toggle(timer: Signal<TimerState>, announcements: Signal<bool>) -> View {

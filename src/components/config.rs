@@ -1,16 +1,21 @@
 use super::input::{input_content, input_group};
 use nsh_base::{SliderValue, dialog, slider};
-use nsh_core::prelude::*;
+use nsh_core::{
+    element::reactive::{LinkedSignal, linked_signal},
+    prelude::*,
+};
 use std::time::{Duration, Instant};
 
-use super::{GREY, section_title};
+use super::{BLUE, GREY, section_title};
 use crate::{
     i18n::{message, t, tr},
+    icons::Icon,
     persistence::Library,
     store::{TimerRules, TimerState},
 };
 
 const DISCARD_DELAY: Duration = Duration::from_secs(5);
+const DANGER: u32 = 0xb34230;
 
 #[derive(Clone, PartialEq)]
 struct RuleChange {
@@ -24,10 +29,23 @@ struct RuleEditor {
     timer: Signal<TimerState>,
     library: Signal<Library>,
     active: Signal<i64>,
-    pending: Signal<Option<RuleChange>>,
+    applied: Memo<(i64, TimerRules)>,
+    draft: LinkedSignal<TimerRules>,
+    pending: LinkedSignal<Option<RuleChange>>,
 }
 
 impl RuleEditor {
+    fn has_edits(self) -> bool {
+        self.draft.get() != self.applied.with(|(_, rules)| rules.clone())
+    }
+
+    fn rules_action(self) {
+        self.request(if self.has_edits() {
+            self.draft.get()
+        } else {
+            TimerRules::default()
+        });
+    }
     fn request(self, rules: TimerRules) {
         let state = self.timer.get();
         if self.pending.get().is_some() || state.rules == rules {
@@ -108,9 +126,10 @@ impl RuleEditor {
                         move || ready.set(true),
                     );
                 }
+                let close = move || self.pending.set(None);
                 dialog()
                     .animation(nsh_core::ModalAnimation::None)
-                    .on_cancel(move || self.pending.set(None))
+                    .on_cancel(close)
                     .child(
                         view()
                             .flex_1()
@@ -126,8 +145,27 @@ impl RuleEditor {
                                     .gap(px(12.0))
                                     .rounded(px(8.0))
                                     .bg(rgb(0xffffff))
+                                    .app_class("shadow-lg")
                                     .text_color(rgb(GREY))
-                                    .child(text(tr("change_timer_rules")).text_size(px(18.0)))
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .gap(px(8.0))
+                                            .items_center()
+                                            .child(
+                                                text(tr("change_timer_rules"))
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .text_size(px(18.0))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(0x222222)),
+                                            )
+                                            .child(super::profiles::action(
+                                                "keep_timer_progress",
+                                                Icon::X,
+                                                close,
+                                            )),
+                                    )
                                     .child(text(tr("rule_change_warning")).text_size(px(13.0)))
                                     .child(
                                         text(move || {
@@ -140,46 +178,59 @@ impl RuleEditor {
                                                 )],
                                             )
                                         })
-                                        .text_size(px(13.0)),
+                                        .text_size(px(13.0))
+                                        .p(px(10.0))
+                                        .rounded(px(5.0))
+                                        .bg(rgb(0xf0f6fa)),
                                     )
                                     .child(when(
                                         move || !error.get().is_empty(),
                                         move || {
                                             text(move || error.get())
                                                 .text_size(px(12.0))
-                                                .text_color(rgb(0xb34230))
+                                                .text_color(rgb(DANGER))
                                         },
                                     ))
-                                    .child(super::profiles::text_button(
-                                        "keep_timer_progress",
-                                        move || self.pending.set(None),
-                                    ))
                                     .child(
-                                        super::profiles::text_button(
-                                            "save_time_and_change_rules",
-                                            move || self.confirm(true, error),
-                                        )
-                                        .disabled(move || {
-                                            self.timer.get().tracked_focus_seconds() == 0
-                                        })
-                                        .disabled_style(|s| s.opacity(0.5)),
-                                    )
-                                    .child(
-                                        super::profiles::colored_text_button(
-                                            "discard_progress_and_change_rules".into(),
-                                            0xb34230,
-                                            move || self.confirm(false, error),
-                                        )
-                                        .disabled(move || !ready.get())
-                                        .disabled_style(|s| s.opacity(0.5)),
-                                    )
-                                    .child(view().min_h(px(32.0)).child(when(
-                                        move || !ready.get(),
-                                        || {
-                                            text(tr("rule_change_discard_delay"))
-                                                .text_size(px(12.0))
-                                        },
-                                    ))),
+                                        view()
+                                            .mt(px(8.0))
+                                            .pt(px(12.0))
+                                            .border_t_1()
+                                            .border_color(rgb(0xe5e5e5))
+                                            .gap(px(8.0))
+                                            .child(
+                                                text(tr("rule_change_discard_delay"))
+                                                    .text_size(px(12.0))
+                                                    .opacity(move || {
+                                                        if ready.get() { 0.0_f32 } else { 1.0 }
+                                                    })
+                                                    .accessibility_elements_hidden(move || {
+                                                        ready.get()
+                                                    }),
+                                            )
+                                            .child(
+                                                rule_button(
+                                                    tr("save_time_and_change_rules"),
+                                                    Some(Icon::Save),
+                                                    RuleButtonStyle::Primary,
+                                                    move || self.confirm(true, error),
+                                                )
+                                                .disabled(move || {
+                                                    self.timer.get().tracked_focus_seconds() == 0
+                                                })
+                                                .disabled_style(|s| s.opacity(0.5)),
+                                            )
+                                            .child(
+                                                rule_button(
+                                                    tr("discard_progress_and_change_rules"),
+                                                    Some(Icon::Trash2),
+                                                    RuleButtonStyle::Danger(ready),
+                                                    move || self.confirm(false, error),
+                                                )
+                                                .disabled(move || !ready.get())
+                                                .disabled_style(|s| s.opacity(0.5)),
+                                            ),
+                                    ),
                             ),
                     )
             },
@@ -204,6 +255,95 @@ impl Rule {
             Self::Rounds => rules.rounds,
         }
     }
+
+    fn set(self, rules: &mut TimerRules, value: u32) {
+        match self {
+            Self::Focus => rules.focus_minutes = value,
+            Self::ShortBreak => rules.short_break_minutes = value,
+            Self::LongBreak => rules.long_break_minutes = value,
+            Self::Rounds => rules.rounds = value,
+        }
+    }
+}
+
+enum RuleButtonStyle {
+    Primary,
+    Text,
+    Danger(Signal<bool>),
+}
+
+fn rule_button(
+    label: impl Fn() -> String + Clone + 'static,
+    glyph: Option<Icon>,
+    style: RuleButtonStyle,
+    run: impl Fn() + 'static,
+) -> View {
+    let hovered = signal(false);
+    let text_only = matches!(style, RuleButtonStyle::Text);
+    let header_action = glyph.is_none();
+    let (color, background, focus, invert_when_ready) = match style {
+        RuleButtonStyle::Primary => (0xffffff, BLUE, 0x006ba5, None),
+        RuleButtonStyle::Text => (GREY, 0xffffff, 0xeaf4fa, None),
+        RuleButtonStyle::Danger(ready) => (DANGER, 0xffffff, 0xfff3ee, Some(ready)),
+    };
+    let inverted = move || hovered.get() && invert_when_ready.is_some_and(|ready| ready.get());
+    let foreground = move || if inverted() { 0xffffff } else { color };
+    view()
+        .role(AccessibilityRole::Button)
+        .label(label.clone())
+        .on_press(run)
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .px(px(10.0))
+        .py(px(6.0))
+        .when(header_action, |button| button.h(px(32.0)))
+        .when(!header_action, |button| button.min_h(px(34.0)))
+        .rounded(px(5.0))
+        // Reserve the same border space for both header actions.
+        .border_1()
+        .border_color(if text_only {
+            rgba(0x00000000)
+        } else {
+            rgb(if background == 0xffffff { color } else { background })
+        })
+        .when(!text_only, |button| button.bg(rgb(background)))
+        .when(invert_when_ready.is_some(), |button| {
+            button
+                .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+        })
+        .when(text_only, |button| button.hover(|s| s.bg(rgb(focus))))
+        .when(!text_only && invert_when_ready.is_none(), |button| {
+            button.hover(|s| s.bg(rgb(focus)))
+        })
+        .focus_visible(|s| s.bg(rgb(focus)))
+        .style_when(inverted, |s| s.bg(rgb(DANGER)).border_color(rgb(DANGER)))
+        .when_some(glyph, |button, glyph| button.child(dynamic(move || {
+            // Draw in a centered square without the icon font's baseline offset.
+            let path = match glyph {
+                Icon::Trash2 => "M3 6h18 M8 6V3h8v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7",
+                Icon::Save => "M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M7 3v6h10V3 M7 21v-8h10v8",
+                _ => unreachable!("unsupported rule button icon"),
+            };
+            let color = foreground();
+            nsh_core::element::svg(nsh_core::element::ImageSrc::svg_markup(&format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{path}" fill="none" stroke="#{color:06x}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+            )))
+            .w(px(16.0))
+            .h(px(16.0))
+            .flex_shrink_0()
+            .accessibility_elements_hidden(true)
+        })))
+        .child(
+            text(label)
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
+                .app_class("text-center")
+                .text_size(px(13.0))
+                .text_color(move || rgb(foreground())),
+        )
 }
 
 pub(crate) fn config_tab(
@@ -211,22 +351,22 @@ pub(crate) fn config_tab(
     library: Signal<Library>,
     active: Signal<i64>,
 ) -> View {
-    let pending = signal(None::<RuleChange>);
+    let applied = computed(move || (active.get(), timer.with(|state| state.rules.clone())));
+    // Comparing only the applied rules and profile keeps timer ticks from
+    // resetting edits. Switching profiles or applying rules starts a new draft.
+    let draft = linked_signal(move || applied.with(|(_, rules)| rules.clone()));
+    let pending = linked_signal(move || {
+        active.get();
+        None::<RuleChange>
+    });
     let editor = RuleEditor {
         timer,
         library,
         active,
+        applied,
+        draft,
         pending,
     };
-    effect(move || {
-        let id = active.get();
-        if pending
-            .get_untracked()
-            .is_some_and(|change| change.profile_id != id)
-        {
-            pending.set(None);
-        }
-    });
     view()
         .flex_1()
         .px(px(20.0))
@@ -238,19 +378,33 @@ pub(crate) fn config_tab(
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap(px(8.0))
                 .mb(px(18.0))
                 .child(section_title("rules"))
-                .child(
-                    view()
-                        .role(AccessibilityRole::Button)
-                        .label(crate::i18n::tr("restore_default"))
-                        .on_press(move || editor.request(TimerRules::default()))
-                        .child(
-                            text(crate::i18n::tr("restore_default"))
-                                .text_size(px(13.0))
-                                .text_color(rgb(GREY)),
-                        ),
-                ),
+                .child(when(
+                    move || editor.has_edits(),
+                    move || {
+                        rule_button(
+                            tr("apply_settings"),
+                            None,
+                            RuleButtonStyle::Primary,
+                            move || editor.rules_action(),
+                        )
+                    },
+                ))
+                .child(when(
+                    move || !editor.has_edits(),
+                    move || {
+                        rule_button(
+                            tr("restore_default"),
+                            None,
+                            RuleButtonStyle::Text,
+                            move || editor.rules_action(),
+                        )
+                        .disabled(move || draft.get() == TimerRules::default())
+                        .disabled_style(|s| s.opacity(0.5))
+                    },
+                )),
         )
         .child(rule_slider(editor, Rule::Focus, "stay_focused_rule", 120.0))
         .child(rule_slider(editor, Rule::ShortBreak, "short_break", 60.0))
@@ -260,15 +414,15 @@ pub(crate) fn config_tab(
         .child(
             view()
                 .gap(px(12.0))
-                .child(special_row(timer, 0))
-                .child(special_row(timer, 2)),
+                .child(special_row(draft, 0))
+                .child(special_row(draft, 2)),
         )
         .child(view().h(px(24.0)).flex_shrink_0())
         .child(editor.confirmation())
 }
 
 fn rule_slider(editor: RuleEditor, rule: Rule, label: &'static str, max: f64) -> View {
-    let timer = editor.timer;
+    let draft = editor.draft;
     view()
         .h(px(54.0))
         .flex_shrink_0()
@@ -279,7 +433,7 @@ fn rule_slider(editor: RuleEditor, rule: Rule, label: &'static str, max: f64) ->
                 .child(text(crate::i18n::tr(label)).text_size(px(13.0)))
                 .child(
                     text(move || {
-                        let value = rule.value(&timer.get().rules);
+                        let value = draft.with(|rules| rule.value(rules));
                         format!(
                             "{value} {}",
                             if matches!(rule, Rule::Rounds) {
@@ -297,38 +451,34 @@ fn rule_slider(editor: RuleEditor, rule: Rule, label: &'static str, max: f64) ->
                 .min(1.0)
                 .max(max)
                 .step(1.0)
-                .value(move || SliderValue::Single(f64::from(rule.value(&timer.get().rules))))
+                .value(move || {
+                    SliderValue::Single(f64::from(draft.with(|rules| rule.value(rules))))
+                })
                 .accessibility_label(crate::i18n::optional(label))
                 .track_class("h-6 justify-center")
                 .indicator_class("h-1.5 rounded-full bg-[#e5e5e5]")
                 .range_class("h-full rounded-full bg-[#0083c9]")
                 .thumb_class("w-[19px] h-3 rounded-full border border-[#0083c9] bg-white")
-                .on_change_end(move |value: &SliderValue| {
-                    let mut rules = timer.get().rules.clone();
-                    let value = value.start().round() as u32;
-                    match rule {
-                        Rule::Focus => rules.focus_minutes = value,
-                        Rule::ShortBreak => rules.short_break_minutes = value,
-                        Rule::LongBreak => rules.long_break_minutes = value,
-                        Rule::Rounds => rules.rounds = value,
-                    }
-                    editor.request(rules);
+                .on_change(move |value: &SliderValue| {
+                    draft.update(|rules| rule.set(rules, value.start().round() as u32));
                 }),
         )
 }
 
-fn special_row(timer: Signal<TimerState>, start: usize) -> View {
+fn special_row(draft: LinkedSignal<TimerRules>, start: usize) -> View {
     view()
         .flex_row()
         .gap(px(12.0))
-        .child(special_break(timer, start))
-        .child(special_break(timer, start + 1))
+        .child(special_break(draft, start))
+        .child(special_break(draft, start + 1))
 }
 
-fn special_break(timer: Signal<TimerState>, index: usize) -> View {
+fn special_break(draft: LinkedSignal<TimerRules>, index: usize) -> View {
     let invalid = move || {
-        let entry = &timer.get().rules.special_breaks[index];
-        (!entry.time.is_empty() || !entry.minutes.is_empty()) && entry.schedule().is_none()
+        draft.with(|rules| {
+            let entry = &rules.special_breaks[index];
+            (!entry.time.is_empty() || !entry.minutes.is_empty()) && entry.schedule().is_none()
+        })
     };
     input_group(invalid)
         .flex_1()
@@ -343,11 +493,9 @@ fn special_break(timer: Signal<TimerState>, index: usize) -> View {
                     )
                 })
                 .placeholder(crate::i18n::tr("--:--"))
-                .value(move || timer.get().rules.special_breaks[index].time.clone())
+                .value(move || draft.with(|rules| rules.special_breaks[index].time.clone()))
                 .on_change(move |value: &str| {
-                    timer.update(|state| {
-                        state.rules.special_breaks[index].time = value.to_owned();
-                    })
+                    draft.update(|rules| rules.special_breaks[index].time = value.to_owned());
                 }),
         )
         .child(
@@ -363,11 +511,9 @@ fn special_break(timer: Signal<TimerState>, index: usize) -> View {
                     )
                 })
                 .placeholder(crate::i18n::tr("min"))
-                .value(move || timer.get().rules.special_breaks[index].minutes.clone())
+                .value(move || draft.with(|rules| rules.special_breaks[index].minutes.clone()))
                 .on_change(move |value: &str| {
-                    timer.update(|state| {
-                        state.rules.special_breaks[index].minutes = value.to_owned();
-                    })
+                    draft.update(|rules| rules.special_breaks[index].minutes = value.to_owned());
                 }),
         )
 }

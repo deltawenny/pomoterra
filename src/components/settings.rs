@@ -4,7 +4,7 @@ use super::{
     profiles,
 };
 use crate::{
-    icons::{Icon, icon},
+    icons::{Icon, checkmark, icon},
     persistence::{AppSettings, Library},
     store::TimerState,
 };
@@ -186,7 +186,7 @@ fn toggle_row(
                 })
                 .child(when(
                     move || get(&library.get().settings),
-                    move || icon(Icon::Check, 0xffffff, 16.0),
+                    move || checkmark(0xffffff, 16.0),
                 )),
         )
 }

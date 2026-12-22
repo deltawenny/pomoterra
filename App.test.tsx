@@ -74,11 +74,12 @@ test("opens Config, restores defaults, and returns to Timer", async () => {
   const duration = "Special break 1 duration in minutes (1–180)";
   await app.type(time, "09:30");
   await app.type(duration, "10");
+  await app.press("Apply Settings");
   await app.press("Timer");
   await app.press("Config");
   expect(app.value(time)).toBe("09:30");
   expect(app.value(duration)).toBe("10");
-  await app.press("Restore Default");
+  await app.press("Reset to Default");
   expect(app.value(time)).toBe("");
   expect(app.value(duration)).toBe("");
   await app.press("Timer");
@@ -86,13 +87,20 @@ test("opens Config, restores defaults, and returns to Timer", async () => {
   expect(app.texts()).toContain("1 / 4");
 });
 
-test("rule sliders update the timer and round counter", async () => {
+test("rule sliders preview changes and update the timer only after applying", async () => {
   const app = await open(".");
   await app.press("Config");
   await app.drag("label:Stay focused", { x: 1000, y: 0 });
   expect(app.texts()).toContain("120 mins");
   await app.drag("label:Session rounds", { x: 1000, y: 0 });
   expect(app.texts()).toContain("10 rounds");
+  expect(app.texts()).not.toContain("Change timer rules?");
+  await app.press("Timer");
+  expect(app.texts()).toContain("25 : 00");
+  expect(app.texts()).toContain("1 / 4");
+  await app.press("Config");
+  await app.press("Apply Settings");
+  expect(app.texts()).toContain("Reset to Default");
   await app.press("Timer");
   expect(app.texts()).toContain("120 : 00");
   expect(app.texts()).toContain("1 / 10");
@@ -108,12 +116,15 @@ test("keeps paused progress when canceling a timer rule change", async () => {
 
   await app.press("Config");
   await app.drag("label:Stay focused", { x: 1000, y: 0 });
+  expect(app.texts()).toContain("120 mins");
+  await app.press("Apply Settings");
   expect(app.texts()).toContain("Change timer rules?");
   await expect(app.press("Discard progress and change rules")).rejects.toMatchObject({
     code: "ERR_NSH_TEST_DISABLED",
   });
   await app.press("Keep current progress");
-  expect(app.texts()).toContain("25 mins");
+  expect(app.texts()).not.toContain("Change timer rules?");
+  expect(app.texts()).toContain("120 mins");
   await app.press("Timer");
   expect(app.texts()).toContain(paused);
 });
