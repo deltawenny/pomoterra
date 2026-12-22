@@ -135,12 +135,10 @@ pub(super) fn icon_rgba(size: usize, state: TrayState) -> Result<Vec<u8>, String
                 }
             }
             let pixel = &mut pixels[(y * size + x) * 4..][..4];
-            if covered > 0 {
-                for channel in 0..3 {
-                    pixel[channel] = (sum[channel] / covered) as u8;
-                }
-                pixel[3] = (covered * 255 / 16) as u8;
+            for channel in 0..3 {
+                pixel[channel] = sum[channel].checked_div(covered).unwrap_or(0) as u8;
             }
+            pixel[3] = (covered * 255 / 16) as u8;
         }
     }
     Ok(pixels)
@@ -165,7 +163,7 @@ mod tests {
                     let pixels = icon_rgba(size, state(flags, FULL, dark)).unwrap();
                     assert_eq!(pixels.len(), size * size * 4);
                     assert_eq!(pixels[3], 0);
-                    assert!(pixels.chunks_exact(4).any(|p| p[3] == 255));
+                    assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
                     let interior = &pixels[((size / 2) * size + size / 4) * 4..][..4];
                     assert_eq!(
                         interior,

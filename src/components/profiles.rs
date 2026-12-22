@@ -219,13 +219,21 @@ pub(crate) fn profile_settings(
     active: Signal<i64>,
 ) -> View {
     let name = signal(String::new());
-    let editing = signal(false);
-    let deleting = signal(false);
+    let editing = signal(None::<i64>);
+    let deleting = signal(None::<i64>);
     let rate = signal(String::new());
     let color_text = signal(String::new());
     effect(move || {
+        let id = active.get();
+        // Tray and shortcut switches must dismiss actions for the old profile.
+        if editing.get_untracked() != Some(id) {
+            editing.set(None);
+        }
+        if deleting.get_untracked() != Some(id) {
+            deleting.set(None);
+        }
         let data = library.get_untracked();
-        if let Some(p) = data.profiles.iter().find(|p| p.id == active.get()) {
+        if let Some(p) = data.profiles.iter().find(|p| p.id == id) {
             rate.set(format!("{:.2}", p.rate as f64 / 100.0));
             color_text.set(p.color.clone());
         }
@@ -244,8 +252,8 @@ pub(crate) fn profile_settings(
                     library,
                     active,
                     move || {
-                        editing.set(false);
-                        deleting.set(false);
+                        editing.set(None);
+                        deleting.set(None);
                     },
                 )))
                 .child(action("add_profile", Icon::Plus, move || {
@@ -266,6 +274,9 @@ pub(crate) fn profile_settings(
                             let id = profile.id;
                             library.update(|data| data.profiles.push(profile));
                             choose(timer, library, active, id);
+                            if active.get() != id {
+                                return;
+                            }
                             name.set(
                                 library
                                     .get()
@@ -276,8 +287,8 @@ pub(crate) fn profile_settings(
                                     .name
                                     .clone(),
                             );
-                            editing.set(true);
-                            deleting.set(false);
+                            editing.set(Some(id));
+                            deleting.set(None);
                         }
                         Err(error) => library.update(|data| data.error = error),
                     }
@@ -292,14 +303,16 @@ pub(crate) fn profile_settings(
                             .map(|p| p.name.clone())
                             .unwrap_or_default(),
                     );
-                    editing.set(true);
+                    editing.set(Some(active.get()));
+                    deleting.set(None);
                 }))
                 .child(action("delete_profile", Icon::Trash2, move || {
-                    deleting.set(true)
+                    deleting.set(Some(active.get()));
+                    editing.set(None);
                 })),
         )
         .child(when(
-            move || editing.get(),
+            move || editing.get() == Some(active.get()),
             move || {
                 view()
                     .flex_row()
@@ -312,16 +325,19 @@ pub(crate) fn profile_settings(
                             .on_change(move |value: &str| name.set(value.to_owned())),
                     )
                     .child(action("save_profile_name", Icon::Check, move || {
+                        if editing.get() != Some(active.get()) {
+                            return;
+                        }
                         library.update(|data| data.edit(active.get(), |p| p.name = name.get()));
                         if library.get().error.is_empty() {
-                            editing.set(false);
+                            editing.set(None);
                         }
                     }))
-                    .child(action("cancel_rename", Icon::X, move || editing.set(false)))
+                    .child(action("cancel_rename", Icon::X, move || editing.set(None)))
             },
         ))
         .child(when(
-            move || deleting.get(),
+            move || deleting.get() == Some(active.get()),
             move || {
                 view()
                     .gap(px(8.0))
@@ -345,12 +361,15 @@ pub(crate) fn profile_settings(
                             .flex_row()
                             .gap(px(8.0))
                             .child(text_button("confirm_delete", move || {
+                                if deleting.get() != Some(active.get()) {
+                                    return;
+                                }
                                 let data = library.get();
                                 if data.profiles.len() <= 1 {
                                     library.update(|data| {
                                         data.error = crate::i18n::t("keep_one_profile")
                                     });
-                                    deleting.set(false);
+                                    deleting.set(None);
                                     return;
                                 }
                                 let id = active.get();
@@ -367,9 +386,9 @@ pub(crate) fn profile_settings(
                                     }),
                                     Err(error) => library.update(|data| data.error = error),
                                 }
-                                deleting.set(false);
+                                deleting.set(None);
                             }))
-                            .child(text_button("cancel_delete", move || deleting.set(false))),
+                            .child(text_button("cancel_delete", move || deleting.set(None))),
                     )
             },
         ))

@@ -2,7 +2,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
-static SHOW_REQUESTED: AtomicBool = AtomicBool::new(false);
 static TRAY_AVAILABLE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn tray_available() -> bool {
@@ -15,10 +14,6 @@ pub(crate) fn update_settings(settings: &crate::persistence::AppSettings) {
 
 pub(crate) fn close_to_tray() -> bool {
     CLOSE_TO_TRAY.load(Ordering::Relaxed)
-}
-
-pub(crate) fn request_show() {
-    SHOW_REQUESTED.store(true, Ordering::Release);
 }
 
 /// Notification services may block; never call them on the timer/UI thread.
@@ -40,10 +35,6 @@ pub(crate) fn notify_completion(phase: crate::store::Phase, language: crate::i18
                 eprintln!("Unable to show session notification: {error}");
             }
         });
-}
-
-pub(crate) fn take_show_request() -> bool {
-    SHOW_REQUESTED.swap(false, Ordering::AcqRel)
 }
 
 mod linux;

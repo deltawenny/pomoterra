@@ -22,8 +22,8 @@ WAV, MP3, Ogg Vorbis, and FLAC decoding are enabled; choosing and saving custom
 sounds is not implemented yet. Linux builds require ALSA development files
 (`libasound2-dev` on Ubuntu/Debian, `alsa-lib-devel` on Fedora), and runtime
 playback requires a working default audio device. No sound-file download is needed.
-The speaker setting, notes, and timer countdown state are kept in memory for the
-current app run. Completed focus sessions save their notes to SQLite.
+The speaker setting is kept in memory for the current app run. Countdown progress
+and draft notes are saved per profile in SQLite and restore paused after restarting.
 
 ## Background operation and tray
 
@@ -42,8 +42,8 @@ current Focus/Break phase, running/paused state, and remaining / total phase tim
 (for example, **24:12 / 25:00**). Its **Switch profile** submenu lists the quick
 profiles chosen under **Settings → Quick switch configuration profiles**, with
 the active profile checked. Switching uses the same behavior as the Timer tab:
-it saves the old profile's rules and starts a fresh, paused focus cycle for the
-new profile. Selecting the already-active profile leaves the timer unchanged.
+it pauses and saves the old profile's timer and restores the selected profile's
+saved progress, or initializes a fresh, paused cycle if none exists. Selecting the already-active profile leaves the timer unchanged.
 If no shortcuts are selected, the submenu points to Settings.
 
 The menu also includes a **Play / Stop** action: Play starts or resumes the
@@ -62,9 +62,7 @@ If tray registration fails, closing the window exits normally. If the tray host
 disappears while the app is running, the window is restored so it stays reachable.
 No AppIndicator/GTK 3 system library is required. GTK objects stay on the UI thread.
 
-Mobile and web retain their existing UI and lifecycle without desktop tray
-dependencies. A desktop tray does not provide mobile background execution or
-keep a closed browser tab running.
+Linux is the supported deployment platform.
 
 Desktop CI checks compilation and unit tests for the native Linux backend.
 
@@ -72,8 +70,11 @@ Desktop CI checks compilation and unit tests for the native Linux backend.
 
 The Config tab adjusts focus time (1–120 minutes), short and long breaks
 (1–60 minutes), and session rounds (1–10). Sliders support dragging and keyboard
-arrows. Changing a rule resets the timer to the first focus session. Restore
-Default resets the rules to 25/5/15 minutes and four rounds, and clears special breaks.
+arrows. Changing a rule resets the timer to the first focus session. If the
+cycle has progress, a confirmation lets you keep it, save tracked focus time to
+history before changing the rules, or discard progress after a five-second delay.
+Restore Default resets the rules to 25/5/15 minutes and four rounds, and clears
+special breaks.
 
 Four optional special breaks each accept a local 24-hour start time (`HH:MM`)
 and a duration of 1–180 minutes. Incomplete or invalid entries have a red border
@@ -82,7 +83,8 @@ after the break, the remaining focus time is ready to resume. Schedules only
 run while the app is open. Rules and schedules are saved automatically per profile in SQLite.
 
 The profile picker supports searching, adding, renaming, and deleting profiles.
-Switching profiles starts a fresh focus cycle with that profile's rules. Deleting
+Switching profiles restores that profile's paused timer or initializes a fresh
+focus cycle with its rules. Deleting
 requires confirmation and keeps all recorded history; at least one profile must remain.
 Choose a profile color from the palette or enter a six-digit hex color. Enable
 Payable to set a rate per hour and currency. Rates accept up to two decimal places.
@@ -94,7 +96,8 @@ reported separately, without conversion.
 History records each naturally completed focus period once, including its profile,
 start and finish times, focused duration, note, color, and billing rate. Pauses and
 scheduled breaks do not add billable time. Reset and Skip discard the current
-unfinished period. Changing timer rules resets the current cycle. Switching profiles
+unfinished period. When changing timer rules, you can choose to record tracked
+focus time before resetting the current cycle. Switching profiles
 pauses and preserves progress; saved timers also restore paused after restarting.
 Completed focus sessions and the next timer checkpoint are saved in one transaction.
 An invalid checkpoint is skipped and reported without hiding other saved data.
@@ -145,8 +148,8 @@ local application data directory under `pomoterra/pomoterra.sqlite3`:
 Set `POMOTERRA_DB_PATH` to use another location, or `:memory:` for an isolated test
 run. Storage failures appear in the app; failed session writes remain queued in
 memory and retry while the app is open. Quit only after resolving any storage
-error to retain those pending records. Profiles and history survive restarts;
-unfinished countdowns and draft notes do not. The SQLite backend requires a native
+error to retain those pending records. Profiles, history, countdown progress,
+and draft notes survive restarts. The SQLite backend requires a native
 filesystem; browser persistence is not supported by this backend.
 
 Timer-state tests live in `src/store.rs`; `App.test.tsx` tests the UI controls.
@@ -154,8 +157,8 @@ Timer-state tests live in `src/store.rs`; `App.test.tsx` tests the UI controls.
 ```sh
 nsh run --target linux
 nsh check                    # cargo check of the crate, then type checks App.test.tsx
-nsh test                     # cargo test, then App.test.tsx: the root tested from TypeScript, headless; --target to run it on a platform
-nsh test nsh.json --trace    # headless: what the root mounts, and the time of each commit
+POMOTERRA_DB_PATH=:memory: nsh test  # Rust and headless UI tests with isolated storage
+POMOTERRA_DB_PATH=:memory: nsh test nsh.json --trace  # inspect mounts and commits
 nsh package --target linux
 ```
 

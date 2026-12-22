@@ -86,10 +86,10 @@ impl RuleEditor {
         if let Some(change) = self.pending.get() {
             if change.profile_id != self.active.get() {
                 self.pending.set(None);
-            } else if save || Instant::now() >= change.discard_after {
-                if let Err(message) = self.apply(&change, save) {
-                    error.set(message);
-                }
+            } else if (save || Instant::now() >= change.discard_after)
+                && let Err(message) = self.apply(&change, save)
+            {
+                error.set(message);
             }
         }
     }

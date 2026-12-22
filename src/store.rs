@@ -244,7 +244,10 @@ impl TimerState {
     }
 
     pub fn reset(&mut self) {
-        self.started_at = None;
+        // Resetting a scheduled break must not reset the interrupted focus.
+        if self.interrupted_focus.is_none() {
+            self.started_at = None;
+        }
         self.running = false;
         self.deadline = None;
         self.remaining = self.duration();
@@ -435,8 +438,10 @@ mod tests {
     #[test]
     fn only_completed_focus_is_recorded_once_with_note() {
         let now = Instant::now();
-        let mut timer = TimerState::default();
-        timer.note = "Build profiles".into();
+        let mut timer = TimerState {
+            note: "Build profiles".into(),
+            ..Default::default()
+        };
         timer.toggle(now);
         timer.tick(now + Duration::from_secs(FOCUS_SECONDS));
         assert_eq!(timer.completed.len(), 1);
@@ -450,6 +455,25 @@ mod tests {
         timer.reset();
         timer.skip();
         assert_eq!(timer.completed.len(), 1);
+    }
+
+    #[test]
+    fn resetting_scheduled_break_preserves_interrupted_focus_start() {
+        let now = Instant::now();
+        let mut timer = TimerState::default();
+        timer.rules.special_breaks[0] = SpecialBreak {
+            time: "09:30".into(),
+            minutes: "10".into(),
+        };
+        timer.toggle(now);
+        let started_at = timer.started_at;
+        timer.check_special_break(1, 570, now + Duration::from_secs(60));
+        timer.reset();
+        assert_eq!(timer.started_at, started_at);
+        assert_eq!(timer.remaining, 600);
+        timer.skip();
+        assert_eq!(timer.started_at, started_at);
+        assert_eq!(timer.remaining, FOCUS_SECONDS - 60);
     }
 
     #[test]

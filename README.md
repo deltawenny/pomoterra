@@ -61,7 +61,7 @@
 
 - **Profiles for different kinds of work** — create, search, rename, and color-code profiles, each with its own timer rules and break schedule.
 
-- **Session notes** — add context to your current focus session. Notes are saved to history when the focus period completes naturally.
+- **Session notes** — add context to your current focus session. Notes are saved to history when the focus period completes naturally or when you choose to save tracked focus time before changing rules.
 
 - **History you can explore** — a contribution calendar, profile charts, date filters, and session totals help you see where your focus goes. Preview the interface with built-in sample history without changing your saved data.
 
@@ -124,7 +124,7 @@ Found a bug or have an idea? Open an [issue](https://github.com/deltawenny/pomot
 Your profiles and completed focus sessions are stored locally in SQLite, in your operating system's application data directory. No account is required to use the timer.
 
 - Completed sessions retain their notes, focus duration, profile, and billing-rate snapshot.
-- Unfinished countdowns and draft notes stay in memory and do not survive an app restart.
+- Countdown progress and draft notes are saved per profile. Timers restore paused when you switch profiles or restart the app.
 - Sample history is an in-memory preview and never changes your saved sessions.
 - Storage errors appear in the app. Resolve them before quitting so pending session records can be saved.
 

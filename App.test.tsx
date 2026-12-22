@@ -26,7 +26,7 @@ test("creates and edits a payable profile, then deletes it", async () => {
   await app.clear("Profile name");
   await app.type("Profile name", "Client work");
   await app.press("Save profile name");
-  expect(app.texts()).toContain("Client work");
+  expect(app.value("Configuration profile")).toBe("Client work");
   await app.press("Payable");
   await app.clear("Hourly rate");
   await app.type("Hourly rate", "45.50");
@@ -35,7 +35,7 @@ test("creates and edits a payable profile, then deletes it", async () => {
   expect(app.value("Profile color hex")).toBe("#a855f7");
   await app.press("Delete profile");
   await app.press("Confirm delete");
-  expect(app.texts()).toContain("Default");
+  expect(app.value("Configuration profile")).toBe("Default");
 });
 
 test("history filters show an empty state without completed sessions", async () => {

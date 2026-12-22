@@ -864,6 +864,48 @@ mod tests {
     }
 
     #[test]
+    fn paused_checkpoint_can_be_retried_after_write_failure() {
+        use nsh_core::prelude::*;
+
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = nsh_core::element::create_root(|| {
+            let data = Library::load_database(Database::open_path(Path::new(":memory:")));
+            let id = data.profiles[0].id;
+            let db = data.database.as_ref().unwrap().clone();
+            let library = signal(data);
+            let saved = signal(None);
+            let failed = signal(None);
+            let mut timer = TimerState::default();
+            crate::checkpoint(&timer, id, library, saved, failed);
+            db.run(async |db| {
+                toasty::sql::statement(
+                    "CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON settings
+                     BEGIN SELECT RAISE(ABORT, 'test checkpoint failure'); END",
+                )
+                .exec(db)
+                .await
+            })
+            .unwrap();
+            timer.note = "New draft".into();
+            crate::checkpoint(&timer, id, library, saved, failed);
+            assert!(library.get().error.contains("test checkpoint failure"));
+            assert!(db.timers().unwrap().0[&id].note.is_empty());
+            db.run(async |db| {
+                toasty::sql::statement("DROP TRIGGER reject_checkpoint")
+                    .exec(db)
+                    .await
+            })
+            .unwrap();
+            crate::checkpoint(&timer, id, library, saved, failed);
+            assert_eq!(db.timers().unwrap().0[&id], timer);
+            assert!(library.get().error.is_empty());
+            assert!(failed.get().is_none());
+        });
+        owner.dispose();
+    }
+
+    #[test]
     fn bad_checkpoints_do_not_hide_profiles_history_settings_or_other_timers() {
         let db = Database::open_path(Path::new(":memory:")).unwrap();
         let good = db.profiles().unwrap().remove(0);
@@ -1098,9 +1140,11 @@ mod tests {
             let db = Database::open_path(&path).unwrap();
             let profile = db.create_profile("Persistent").unwrap();
             db.select(profile.id).unwrap();
-            let mut settings = AppSettings::default();
-            settings.language = "Español".into();
-            settings.quick_profiles.push(profile.id);
+            let settings = AppSettings {
+                language: "Español".into(),
+                quick_profiles: vec![profile.id],
+                ..Default::default()
+            };
             db.save_settings(&settings).unwrap();
             db.record(
                 &profile,

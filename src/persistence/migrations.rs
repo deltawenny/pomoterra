@@ -26,14 +26,13 @@ pub(super) async fn migrate(connection: &mut toasty::Connection) -> Result<()> {
 async fn apply(db: &mut dyn Executor) -> Result<()> {
     // PRAGMA user_version is shared by SQLite clients and host tooling, so
     // Pomoterra keeps its own migration history in a dedicated table.
-    let ledger_exists = sql::query(format!(
+    let ledger_exists = !sql::query(format!(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '{LEDGER}'"
     ))
     .exec(db)
     .await
     .map_err(|e| e.to_string())?
-    .len()
-        > 0;
+    .is_empty();
     let version: usize = if ledger_exists {
         let rows = sql::query(format!("SELECT COALESCE(MAX(version), 0) FROM {LEDGER}"))
             .exec(db)
@@ -225,8 +224,8 @@ mod tests {
     #[test]
     fn failed_migration_rolls_back_ddl_and_version_changes() {
         let db = Database::open_path(Path::new(":memory:")).unwrap();
+        let mut connection = db.connection.borrow_mut();
         let error = db.runtime.block_on(async {
-            let mut connection = db.connection.borrow_mut();
             let mut transaction = connection.transaction().await.unwrap();
             sql::statement("CREATE TABLE migration_probe (id INTEGER)")
                 .exec(&mut transaction)
@@ -243,6 +242,7 @@ mod tests {
             drop(transaction);
             error
         });
+        drop(connection);
         assert!(!error.to_string().is_empty());
         assert_eq!(version(&db), 1);
         let rows = db

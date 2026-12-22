@@ -130,8 +130,10 @@ mod tests {
     fn chime_is_audible_without_clipping_and_fades_to_silence() {
         let wav = chime_wav();
         let samples: Vec<i16> = wav[44..]
-            .chunks_exact(2)
-            .map(|bytes| i16::from_le_bytes([bytes[0], bytes[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|bytes| i16::from_le_bytes(*bytes))
             .collect();
         let peak = samples
             .iter()

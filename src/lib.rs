@@ -56,6 +56,46 @@ fn flush_completed(timer: Signal<TimerState>, library: Signal<Library>, profile_
     }
 }
 
+/// Retry failed checkpoints even when the timer is paused. Keep the last
+/// successful snapshot separate from the current timer state.
+fn checkpoint(
+    state: &TimerState,
+    id: i64,
+    library: Signal<Library>,
+    saved: Signal<Option<(i64, String)>>,
+    failed: Signal<Option<String>>,
+) {
+    // A completion and its checkpoint belong to the same transaction.
+    if !state.completed.is_empty() {
+        return;
+    }
+    let Ok(json) = serde_json::to_string(state) else {
+        return;
+    };
+    if saved.get_untracked().as_ref() == Some(&(id, json.clone())) {
+        return;
+    }
+    if let Some(database) = library.get_untracked().database.as_ref() {
+        match database.save_timer(id, state) {
+            Ok(()) => {
+                saved.set(Some((id, json)));
+                if let Some(error) = failed.get_untracked() {
+                    failed.set(None);
+                    library.update(|data| {
+                        if data.error == error {
+                            data.error.clear();
+                        }
+                    });
+                }
+            }
+            Err(error) => {
+                failed.set(Some(error.clone()));
+                library.update(|data| data.error = error);
+            }
+        }
+    }
+}
+
 /// Minimum desktop content size in logical pixels, also used at startup.
 /// Native window decorations are added by each platform, not included here.
 pub const MIN_WINDOW_SIZE: (i32, i32) = (340, 552);
@@ -69,13 +109,12 @@ fn install_desktop() {
     let deadline = Instant::now() + Duration::from_secs(10);
     gtk::glib::timeout_add(Duration::from_millis(50), move || {
         for widget in gtk::Window::list_toplevels() {
-            if let Ok(window) = widget.downcast::<gtk::Window>() {
-                if !window.is::<gtk::ApplicationWindow>()
-                    && window.title().as_deref() == Some("Pomoterra")
-                {
-                    desktop::install(&window);
-                    return gtk::glib::ControlFlow::Break;
-                }
+            if let Ok(window) = widget.downcast::<gtk::Window>()
+                && !window.is::<gtk::ApplicationWindow>()
+                && window.title().as_deref() == Some("Pomoterra")
+            {
+                desktop::install(&window);
+                return gtk::glib::ControlFlow::Break;
             }
         }
         if Instant::now() >= deadline {
@@ -161,26 +200,17 @@ fn app_content() -> impl IntoElement {
     // Checkpoint whenever displayed seconds or other progress changes. Ignore
     // running/deadline (not serialized), avoiding writes on every 200 ms tick.
     let saved_progress = signal(None::<(i64, String)>);
+    let failed_checkpoint = signal(None::<String>);
     effect(move || {
-        let state = timer.get();
-        let id = active.get();
-        // A completion and its checkpoint belong to the same transaction.
-        if !state.completed.is_empty() {
-            return;
-        }
-        let Ok(json) = serde_json::to_string(&state) else {
-            return;
-        };
-        if saved_progress.get_untracked().as_ref() == Some(&(id, json.clone())) {
-            return;
-        }
-        if let Some(database) = library.get_untracked().database.as_ref() {
-            match database.save_timer(id, &state) {
-                Ok(()) => saved_progress.set(Some((id, json))),
-                Err(error) => library.update(|data| data.error = error),
-            }
-        }
+        checkpoint(
+            &timer.get(),
+            active.get(),
+            library,
+            saved_progress,
+            failed_checkpoint,
+        )
     });
+    let window = nsh_core::element::desktop::current_window();
     let announcements = signal(true);
     let selected = signal(Tab::Timer);
 
@@ -193,10 +223,10 @@ fn app_content() -> impl IntoElement {
             }
         }
         #[cfg(all(feature = "native", not(feature = "gpui"), target_os = "linux"))]
-        if let Some(running) = desktop::take_playback_request() {
-            if timer.get().running != running {
-                timer.update(|state| state.toggle(Instant::now()));
-            }
+        if let Some(running) = desktop::take_playback_request()
+            && timer.get().running != running
+        {
+            timer.update(|state| state.toggle(Instant::now()));
         }
         if timer.get().running {
             let mut finished = false;
@@ -219,17 +249,24 @@ fn app_content() -> impl IntoElement {
                 let settings = library.get().settings;
                 if announcements.get() {
                     audio::play_completion();
-                    announce_for_accessibility("Session complete. Your next session is ready.");
+                    announce_for_accessibility(
+                        i18n::Language::from_preference(&settings.language).translate(
+                            match phase {
+                                store::Phase::Focus => "focus_complete",
+                                store::Phase::Break => "break_complete",
+                            },
+                        ),
+                    );
+                }
+                let show = match phase {
+                    store::Phase::Focus => settings.show_after_focus,
+                    store::Phase::Break => settings.show_after_break,
+                };
+                if show {
+                    window.focus();
                 }
                 #[cfg(all(feature = "native", not(feature = "gpui"), target_os = "linux"))]
                 {
-                    let show = match phase {
-                        store::Phase::Focus => settings.show_after_focus,
-                        store::Phase::Break => settings.show_after_break,
-                    };
-                    if show {
-                        desktop::request_show();
-                    }
                     if settings.system_notifications {
                         desktop::notify_completion(
                             phase,
@@ -250,6 +287,13 @@ fn app_content() -> impl IntoElement {
         if !timer.get().completed.is_empty() {
             flush_completed(timer, library, active.get());
         }
+        checkpoint(
+            &timer.get(),
+            active.get(),
+            library,
+            saved_progress,
+            failed_checkpoint,
+        );
     });
 
     view()

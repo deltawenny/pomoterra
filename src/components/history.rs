@@ -460,16 +460,14 @@ fn session_row(session: Session) -> View {
         )
         .child(
             text(format!(
-                "{} · {}–{} · {} min",
-                format!(
-                    "{} {} {}",
-                    completed.format("%d"),
-                    crate::i18n::t(&completed.format("%b").to_string().to_lowercase()),
-                    completed.format("%Y")
-                ),
+                "{} {} {} · {}–{} · {} {}",
+                completed.format("%d"),
+                crate::i18n::t(&completed.format("%b").to_string().to_lowercase()),
+                completed.format("%Y"),
                 started.format("%H:%M"),
                 completed.format("%H:%M"),
-                session.seconds / 60
+                session.seconds / 60,
+                crate::i18n::t("mins")
             ))
             .text_size(px(10.0)),
         )

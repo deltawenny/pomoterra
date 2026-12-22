@@ -87,7 +87,7 @@ impl ksni::Tray for Tray {
         let running = !self.menu.running;
         menu.push(
             StandardItem {
-                label: self.menu.playback_label().into(),
+                label: self.menu.playback_label(),
                 activate: Box::new(move |_: &mut Self| super::tray_menu::request_playback(running)),
                 ..Default::default()
             }
@@ -139,7 +139,7 @@ fn tray_icons(state: TrayState) -> Result<Vec<ksni::Icon>, String> {
         .into_iter()
         .map(|size| {
             let mut data = super::tray_image::icon_rgba(size, state)?;
-            for pixel in data.chunks_exact_mut(4) {
+            for pixel in data.as_chunks_mut::<4>().0 {
                 pixel.rotate_right(1); // SNI uses network-order ARGB, not RGBA.
             }
             Ok(ksni::Icon {
@@ -298,9 +298,6 @@ pub(crate) fn install(window: &gtk::Window) {
             }
             return glib::ControlFlow::Break;
         };
-        if super::take_show_request() {
-            window.present();
-        }
         for event in receiver.try_iter() {
             match event {
                 Event::Ready(Ok(tray)) => {
@@ -350,11 +347,11 @@ pub(crate) fn install(window: &gtk::Window) {
                 }),
             };
             let state = TrayState::current().with_dark(dark);
-            if rendered_state != Some(state) {
-                if let Ok(icons) = tray_icons(state) {
-                    tray.update(move |tray| tray.icons = icons);
-                    rendered_state = Some(state);
-                }
+            if rendered_state != Some(state)
+                && let Ok(icons) = tray_icons(state)
+            {
+                tray.update(move |tray| tray.icons = icons);
+                rendered_state = Some(state);
             }
         }
         glib::ControlFlow::Continue
@@ -429,7 +426,13 @@ mod tests {
         assert_eq!(icons.len(), 3);
         for icon in icons {
             assert_eq!(icon.data.len(), (icon.width * icon.height * 4) as usize);
-            assert!(icon.data.chunks_exact(4).any(|pixel| pixel[0] > 0));
+            assert!(
+                icon.data
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[0] > 0)
+            );
         }
     }
 
